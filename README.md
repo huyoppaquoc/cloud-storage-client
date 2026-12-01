@@ -1,0 +1,48 @@
+# CloudShelf
+
+CloudShelf is a Flutter desktop client for browsing Amazon S3 buckets and
+Google Drive. It supports folder navigation, file uploads, and downloads on
+Windows.
+
+## Run on Windows
+
+Install Flutter and Visual Studio with the **Desktop development with C++**
+workload, then run:
+
+```powershell
+flutter pub get
+flutter run -d windows
+```
+
+Create a release build with:
+
+```powershell
+flutter build windows --release
+```
+
+## Connect Amazon S3
+
+Open **Provider settings** and enter the AWS region, bucket name, access key ID,
+secret access key, and (if using temporary credentials) session token. The IAM
+identity needs `s3:ListBucket` on the bucket and `s3:GetObject` /
+`s3:PutObject` on its objects. Use a least-privilege policy scoped to the bucket
+and paths the client should access.
+
+## Connect Google Drive
+
+1. In Google Cloud Console, create a project and enable the **Google Drive API**.
+2. Configure the OAuth consent screen for your organization or test users.
+3. Create an OAuth client ID with application type **Desktop app**.
+4. Enter that client ID in **Provider settings**, select Google Drive, and choose
+   **Connect Google**. Sign-in opens in the system browser and returns through a
+   temporary loopback connection on this computer.
+
+The client requests Drive access to list, upload, and download files. Google
+Workspace documents and spreadsheets download as PDF files.
+
+## Credential storage
+
+AWS credentials and Google session tokens are stored using Windows secure
+storage and are not included in the application source. Do not use long-lived
+AWS keys with broad permissions; prefer a dedicated, least-privilege IAM
+identity.
