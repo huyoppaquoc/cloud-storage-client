@@ -82,6 +82,9 @@ class _StorageHomePageState extends State<StorageHomePage> {
   String get _driveFolderId =>
       _driveFolders.isEmpty ? 'root' : _driveFolders.last.id;
 
+  String? get _driveFolderResourceKey =>
+      _driveFolders.isEmpty ? null : _driveFolders.last.resourceKey;
+
   String get _location {
     if (_provider == CloudProvider.s3) {
       return _s3Prefix.isEmpty ? '/' : '/$_s3Prefix';
@@ -134,6 +137,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
     final config = _config;
     final s3Prefix = _s3Prefix;
     final driveFolderId = _driveFolderId;
+    final driveFolderResourceKey = _driveFolderResourceKey;
     if (provider == CloudProvider.s3 && !config.s3Ready) {
       setState(() {
         _files = [];
@@ -157,7 +161,10 @@ class _StorageHomePageState extends State<StorageHomePage> {
       }
       final files = provider == CloudProvider.s3
           ? await _s3ServiceBuilder(config).list(s3Prefix)
-          : await _drive.list(driveFolderId);
+          : await _drive.list(
+              driveFolderId,
+              resourceKey: driveFolderResourceKey,
+            );
       if (!mounted || generation != _loadGeneration) return;
       setState(() => _files = files);
     } catch (error) {
@@ -377,6 +384,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
     final config = _config;
     final s3Prefix = _s3Prefix;
     final driveFolderId = _driveFolderId;
+    final driveFolderResourceKey = _driveFolderResourceKey;
     PlatformFile? result;
     try {
       result = await FilePicker.pickFile(
@@ -404,7 +412,11 @@ class _StorageHomePageState extends State<StorageHomePage> {
       if (provider == CloudProvider.s3) {
         await _s3ServiceBuilder(config).upload(file, s3Prefix);
       } else {
-        await _drive.upload(file, driveFolderId);
+        await _drive.upload(
+          file,
+          driveFolderId,
+          folderResourceKey: driveFolderResourceKey,
+        );
       }
       if (!mounted) return;
       await _loadFiles();
@@ -468,7 +480,9 @@ class _StorageHomePageState extends State<StorageHomePage> {
       if (_provider == CloudProvider.s3) {
         _s3Prefix = folder.id;
       } else {
-        _driveFolders.add(_DriveFolder(folder.id, folder.name));
+        _driveFolders.add(
+          _DriveFolder(folder.id, folder.name, folder.resourceKey),
+        );
       }
     });
     _loadFiles();
@@ -1221,7 +1235,8 @@ class _HelpDialog extends StatelessWidget {
                       text:
                           'Choose a connected provider. Open a folder to browse '
                           'inside it, use the back arrow to go up, or search the '
-                          'current folder.',
+                          'current folder. Google Drive shortcuts open their '
+                          'target files or folders.',
                     ),
                     _HelpStep(
                       number: '2',
@@ -1705,8 +1720,10 @@ class _FileRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final icon = file.isFolder
-        ? Icons.folder_rounded
-        : _fileIcon(file.name, file.mimeType);
+        ? file.isShortcut
+              ? Icons.folder_copy_outlined
+              : Icons.folder_rounded
+        : _fileIcon(file.name, file.mimeType, file.isShortcut);
     final iconColor = file.isFolder
         ? const Color(0xFFE3A928)
         : const Color(0xFF6077C8);
@@ -1787,7 +1804,8 @@ class _FileRow extends StatelessWidget {
     );
   }
 
-  IconData _fileIcon(String name, String? mimeType) {
+  IconData _fileIcon(String name, String? mimeType, bool isShortcut) {
+    if (isShortcut) return Icons.shortcut;
     if (mimeType?.startsWith('image/') ?? false) {
       return Icons.image_outlined;
     }
@@ -1826,10 +1844,11 @@ class _FileRow extends StatelessWidget {
 }
 
 class _DriveFolder {
-  const _DriveFolder(this.id, this.name);
+  const _DriveFolder(this.id, this.name, this.resourceKey);
 
   final String id;
   final String name;
+  final String? resourceKey;
 }
 
 enum CloudProvider { s3, googleDrive }

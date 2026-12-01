@@ -50,7 +50,9 @@ device. Existing S3 settings are migrated to a profile automatically.
    from this device.
 
 The client requests Drive access to list, upload, and download files. Google
-Workspace documents and spreadsheets download as PDF files.
+Workspace documents and spreadsheets download as PDF files. Drive shortcuts
+resolve to their target files or folders, including targets that require a
+resource key.
 
 ## Credential storage
 

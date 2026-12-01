@@ -108,7 +108,8 @@ class _MemoryGoogleDriveService extends GoogleDriveService {
   _MemoryGoogleDriveService(super.store);
 
   @override
-  Future<List<CloudFile>> list(String folderId) async => const [];
+  Future<List<CloudFile>> list(String folderId, {String? resourceKey}) async =>
+      const [];
 
   @override
   void close() {}
@@ -157,6 +158,45 @@ Future<void> _pumpHome(
 }
 
 void main() {
+  test('resolves a Drive folder shortcut to its target folder', () {
+    final shortcut = CloudFile.fromGoogleDriveJson({
+      'id': 'shortcut-id',
+      'name': 'Shared folder',
+      'mimeType': 'application/vnd.google-apps.shortcut',
+      'shortcutDetails': {
+        'targetId': 'target-folder-id',
+        'targetMimeType': 'application/vnd.google-apps.folder',
+        'targetResourceKey': 'folder-resource-key',
+      },
+    });
+
+    expect(shortcut.id, 'target-folder-id');
+    expect(shortcut.name, 'Shared folder');
+    expect(shortcut.isFolder, isTrue);
+    expect(shortcut.isShortcut, isTrue);
+    expect(shortcut.resourceKey, 'folder-resource-key');
+  });
+
+  test('resolves a Drive file shortcut to its target file', () {
+    final shortcut = CloudFile.fromGoogleDriveJson({
+      'id': 'shortcut-id',
+      'name': 'Project brief',
+      'mimeType': 'application/vnd.google-apps.shortcut',
+      'shortcutDetails': {
+        'targetId': 'target-file-id',
+        'targetMimeType': 'application/vnd.google-apps.document',
+        'targetResourceKey': 'file-resource-key',
+      },
+    });
+
+    expect(shortcut.id, 'target-file-id');
+    expect(shortcut.isFolder, isFalse);
+    expect(shortcut.isShortcut, isTrue);
+    expect(shortcut.mimeType, 'application/vnd.google-apps.document');
+    expect(shortcut.downloadName, 'Project brief.pdf');
+    expect(shortcut.resourceKey, 'file-resource-key');
+  });
+
   testWidgets('shows provider setup and switches storage providers', (
     tester,
   ) async {

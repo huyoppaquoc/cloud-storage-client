@@ -134,36 +134,31 @@ class GoogleDriveService {
     }
   }
 
-  Future<List<CloudFile>> list(String folderId) async {
+  Future<List<CloudFile>> list(
+    String folderId, {
+    String? resourceKey,
+  }) async {
     final files = <CloudFile>[];
     String? pageToken;
     do {
       final query = <String, String>{
         'q': "'$folderId' in parents and trashed = false",
         'pageSize': '1000',
-        'fields': 'nextPageToken,files(id,name,mimeType,size,modifiedTime)',
+        'fields': 'nextPageToken,files(id,name,mimeType,size,modifiedTime,resourceKey,shortcutDetails(targetId,targetMimeType,targetResourceKey))',
         'orderBy': 'folder,name',
       };
       final token = pageToken;
       if (token != null) query['pageToken'] = token;
       final response = await _authorizedRequest(
         Uri.https('www.googleapis.com', '/drive/v3/files', query),
+        resourceId: folderId,
+        resourceKey: resourceKey,
       );
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       for (final item in data['files'] as List<dynamic>? ?? const []) {
-        final file = item as Map<String, dynamic>;
-        final mimeType = file['mimeType'] as String?;
-        final id = file['id'] as String?;
-        final name = file['name'] as String?;
-        if (id == null || name == null) continue;
         files.add(
-          CloudFile(
-            id: id,
-            name: name,
-            isFolder: mimeType == 'application/vnd.google-apps.folder',
-            size: int.tryParse(file['size']?.toString() ?? ''),
-            modified: DateTime.tryParse(file['modifiedTime'] as String? ?? ''),
-            mimeType: mimeType,
+          CloudFile.fromGoogleDriveJson(
+            (item as Map).cast<String, dynamic>(),
           ),
         );
       }
@@ -178,6 +173,11 @@ class GoogleDriveService {
   }
 
   Future<List<int>> download(CloudFile file) async {
+    if (file.isShortcut && file.mimeType == null) {
+      throw StateError(
+        'This Google Drive shortcut has no accessible target.',
+      );
+    }
     final isGoogleDocument =
         file.mimeType?.startsWith('application/vnd.google-apps.') ?? false;
     final uri = isGoogleDocument
@@ -187,11 +187,19 @@ class GoogleDriveService {
         : Uri.https('www.googleapis.com', '/drive/v3/files/${file.id}', {
             'alt': 'media',
           });
-    final response = await _authorizedRequest(uri);
+    final response = await _authorizedRequest(
+      uri,
+      resourceId: file.id,
+      resourceKey: file.resourceKey,
+    );
     return response.bodyBytes;
   }
 
-  Future<void> upload(File file, String folderId) async {
+  Future<void> upload(
+    File file,
+    String folderId, {
+    String? folderResourceKey,
+  }) async {
     final metadata = jsonEncode({
       'name': file.uri.pathSegments.last,
       'parents': [folderId],
@@ -216,6 +224,10 @@ class GoogleDriveService {
           ..headers['authorization'] = 'Bearer ${session.accessToken}'
           ..headers['content-type'] = 'multipart/related; boundary=$boundary'
           ..contentLength = await file.length() + prefix.length + suffix.length;
+    if (folderResourceKey != null && folderResourceKey.isNotEmpty) {
+      request.headers['X-Goog-Drive-Resource-Keys'] =
+          '$folderId/$folderResourceKey';
+    }
     final responseFuture = _client.send(request);
     request.sink.add(prefix);
     await request.sink.addStream(file.openRead());
@@ -228,11 +240,19 @@ class GoogleDriveService {
     }
   }
 
-  Future<http.Response> _authorizedRequest(Uri uri) async {
+  Future<http.Response> _authorizedRequest(
+    Uri uri, {
+    String? resourceId,
+    String? resourceKey,
+  }) async {
     final session = await _accessToken();
+    final headers = {'authorization': 'Bearer ${session.accessToken}'};
+    if (resourceId != null && resourceKey != null && resourceKey.isNotEmpty) {
+      headers['X-Goog-Drive-Resource-Keys'] = '$resourceId/$resourceKey';
+    }
     final response = await _client.get(
       uri,
-      headers: {'authorization': 'Bearer ${session.accessToken}'},
+      headers: headers,
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception(_googleError(response.statusCode, response.body));
