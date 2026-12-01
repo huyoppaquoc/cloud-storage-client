@@ -172,6 +172,23 @@ void main() {
     expect(find.text('Continue with Google'), findsOneWidget);
   });
 
+  testWidgets('shows provider setup instructions in Help & setup', (
+    tester,
+  ) async {
+    final store = _MemoryConfigStore();
+    await _pumpHome(tester, store: store);
+
+    await tester.tap(find.text('Help & setup'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('CloudShelf help'), findsOneWidget);
+    expect(
+      find.textContaining('same client ID works for every Google account'),
+      findsOneWidget,
+    );
+    expect(find.text('Browse and transfer files'), findsOneWidget);
+  });
+
   testWidgets('switches between connected Google Drive accounts', (
     tester,
   ) async {

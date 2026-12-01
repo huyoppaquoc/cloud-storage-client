@@ -20,6 +20,9 @@ Create a release build with:
 flutter build windows --release
 ```
 
+Open **Help & setup** in the app sidebar for the same provider and transfer
+instructions.
+
 ## Connect Amazon S3
 
 Open **Provider settings** and enter the AWS region, bucket name, access key ID,
