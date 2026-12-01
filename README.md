@@ -2,7 +2,7 @@
 
 CloudShelf is a Flutter desktop client for browsing Amazon S3 buckets and
 Google Drive. It supports folder navigation, file uploads, and downloads on
-Windows.
+Windows and Linux.
 
 ## Run on Windows
 
@@ -19,6 +19,28 @@ Create a release build with:
 ```powershell
 flutter build windows --release
 ```
+
+## Run on Linux
+
+On Ubuntu or Debian, install Flutter and the Linux desktop build dependencies:
+
+```bash
+sudo apt update
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev
+```
+
+Then run or build the application:
+
+```bash
+flutter pub get
+flutter run -d linux
+flutter build linux --release
+```
+
+Linux credential storage uses **libsecret** and requires an unlocked desktop
+keyring service, such as GNOME Keyring or KDE Wallet. File dialogs use the
+desktop's XDG File Chooser portal; a portal implementation should be available
+in the desktop session.
 
 Open **Help & setup** in the app sidebar for the same provider and transfer
 instructions.
@@ -56,7 +78,7 @@ resource key.
 
 ## Credential storage
 
-AWS credentials and Google session tokens are stored using Windows secure
-storage and are not included in the application source. Do not use long-lived
-AWS keys with broad permissions; prefer a dedicated, least-privilege IAM
-identity.
+AWS credentials and Google session tokens are stored using the platform's
+secure storage and are not included in the application source. On Linux this
+uses the Secret Service keyring through libsecret. Do not use long-lived AWS
+keys with broad permissions; prefer a dedicated, least-privilege IAM identity.
