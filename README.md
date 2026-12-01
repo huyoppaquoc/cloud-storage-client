@@ -28,6 +28,11 @@ identity needs `s3:ListBucket` on the bucket and `s3:GetObject` /
 `s3:PutObject` on its objects. Use a least-privilege policy scoped to the bucket
 and paths the client should access.
 
+To connect additional AWS accounts or buckets, choose **Add S3 account** in the
+header and save a separate named profile. Use the account dropdown to switch
+profiles; removing one only deletes that profile's saved credentials from this
+device. Existing S3 settings are migrated to a profile automatically.
+
 ## Connect Google Drive
 
 1. In Google Cloud Console, create a project and enable the **Google Drive API**.

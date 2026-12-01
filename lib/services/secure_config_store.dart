@@ -10,6 +10,8 @@ class AppConfig {
     required this.secretKey,
     required this.sessionToken,
     required this.googleClientId,
+    this.s3AccountId,
+    this.s3AccountName = '',
   });
 
   static const empty = AppConfig(
@@ -19,6 +21,8 @@ class AppConfig {
     secretKey: '',
     sessionToken: '',
     googleClientId: '',
+    s3AccountId: null,
+    s3AccountName: '',
   );
 
   final String region;
@@ -27,12 +31,54 @@ class AppConfig {
   final String secretKey;
   final String sessionToken;
   final String googleClientId;
+  final String? s3AccountId;
+  final String s3AccountName;
 
   bool get s3Ready =>
       region.isNotEmpty &&
       bucket.isNotEmpty &&
       accessKey.isNotEmpty &&
       secretKey.isNotEmpty;
+}
+
+class S3Profile {
+  const S3Profile({
+    required this.id,
+    required this.name,
+    required this.region,
+    required this.bucket,
+    required this.accessKey,
+    required this.secretKey,
+    required this.sessionToken,
+  });
+
+  final String id;
+  final String name;
+  final String region;
+  final String bucket;
+  final String accessKey;
+  final String secretKey;
+  final String sessionToken;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'region': region,
+    'bucket': bucket,
+    'accessKey': accessKey,
+    'secretKey': secretKey,
+    'sessionToken': sessionToken,
+  };
+
+  factory S3Profile.fromJson(Map<String, dynamic> json) => S3Profile(
+    id: json['id'] as String,
+    name: json['name'] as String,
+    region: json['region'] as String,
+    bucket: json['bucket'] as String,
+    accessKey: json['accessKey'] as String,
+    secretKey: json['secretKey'] as String,
+    sessionToken: json['sessionToken'] as String? ?? '',
+  );
 }
 
 class GoogleSession {
@@ -86,19 +132,43 @@ class GoogleSession {
 }
 
 class SecureConfigStore {
-  static const _regionKey = 's3.region';
-  static const _bucketKey = 's3.bucket';
-  static const _accessKey = 's3.access_key';
-  static const _secretKey = 's3.secret_key';
-  static const _sessionTokenKey = 's3.session_token';
+  static const _legacyRegionKey = 's3.region';
+  static const _legacyBucketKey = 's3.bucket';
+  static const _legacyAccessKey = 's3.access_key';
+  static const _legacySecretKey = 's3.secret_key';
+  static const _legacySessionTokenKey = 's3.session_token';
+  static const _s3ProfilesKey = 's3.profiles';
+  static const _activeS3ProfileKey = 's3.active_profile';
   static const _googleClientIdKey = 'google.client_id';
   static const _legacyGoogleSessionKey = 'google.session';
   static const _googleAccountsKey = 'google.accounts';
   static const _activeGoogleAccountKey = 'google.active_account';
 
   static const _storage = FlutterSecureStorage();
+  List<S3Profile> _s3Profiles = [];
+  String? _activeS3ProfileId;
   List<GoogleSession> _googleAccounts = [];
   String? _activeGoogleAccountId;
+
+  List<S3Profile> get s3ProfilesSync => List.unmodifiable(_s3Profiles);
+
+  String? get activeS3ProfileIdSync {
+    final activeId = _activeS3ProfileId;
+    if (activeId != null &&
+        _s3Profiles.any((profile) => profile.id == activeId)) {
+      return activeId;
+    }
+    return _s3Profiles.firstOrNull?.id;
+  }
+
+  S3Profile? get activeS3ProfileSync {
+    final activeId = activeS3ProfileIdSync;
+    if (activeId == null) return null;
+    for (final profile in _s3Profiles) {
+      if (profile.id == activeId) return profile;
+    }
+    return null;
+  }
 
   bool get hasGoogleSessionSync => activeGoogleAccountSync != null;
 
@@ -124,29 +194,151 @@ class SecureConfigStore {
   }
 
   Future<AppConfig> readConfig() async {
-    final region = await _storage.read(key: _regionKey);
-    final bucket = await _storage.read(key: _bucketKey);
-    final accessKey = await _storage.read(key: _accessKey);
-    final secretKey = await _storage.read(key: _secretKey);
-    final sessionToken = await _storage.read(key: _sessionTokenKey);
+    await readS3Profiles();
+    final profile = activeS3ProfileSync;
     final googleClientId = await _storage.read(key: _googleClientIdKey);
     return AppConfig(
-      region: region ?? '',
-      bucket: bucket ?? '',
-      accessKey: accessKey ?? '',
-      secretKey: secretKey ?? '',
-      sessionToken: sessionToken ?? '',
+      region: profile?.region ?? '',
+      bucket: profile?.bucket ?? '',
+      accessKey: profile?.accessKey ?? '',
+      secretKey: profile?.secretKey ?? '',
+      sessionToken: profile?.sessionToken ?? '',
       googleClientId: googleClientId ?? '',
+      s3AccountId: profile?.id,
+      s3AccountName: profile?.name ?? '',
     );
   }
 
-  Future<void> writeConfig(AppConfig config) async {
-    await _storage.write(key: _regionKey, value: config.region);
-    await _storage.write(key: _bucketKey, value: config.bucket);
-    await _storage.write(key: _accessKey, value: config.accessKey);
-    await _storage.write(key: _secretKey, value: config.secretKey);
-    await _storage.write(key: _sessionTokenKey, value: config.sessionToken);
+  Future<List<S3Profile>> readS3Profiles() async {
+    final value = await _storage.read(key: _s3ProfilesKey);
+    if (value == null) {
+      final legacyRegion = await _storage.read(key: _legacyRegionKey);
+      final legacyBucket = await _storage.read(key: _legacyBucketKey);
+      final legacyAccessKey = await _storage.read(key: _legacyAccessKey);
+      final legacySecretKey = await _storage.read(key: _legacySecretKey);
+      final legacySessionToken = await _storage.read(
+        key: _legacySessionTokenKey,
+      );
+      final hasLegacyS3Config = [
+        legacyRegion,
+        legacyBucket,
+        legacyAccessKey,
+        legacySecretKey,
+      ].any((value) => value != null && value.isNotEmpty);
+      if (!hasLegacyS3Config) {
+        _s3Profiles = [];
+        _activeS3ProfileId = null;
+        return s3ProfilesSync;
+      }
+
+      final legacyProfile = S3Profile(
+        id: 'legacy',
+        name: legacyBucket?.isNotEmpty == true
+            ? legacyBucket!
+            : 'S3 account',
+        region: legacyRegion ?? '',
+        bucket: legacyBucket ?? '',
+        accessKey: legacyAccessKey ?? '',
+        secretKey: legacySecretKey ?? '',
+        sessionToken: legacySessionToken ?? '',
+      );
+      _s3Profiles = [legacyProfile];
+      _activeS3ProfileId = legacyProfile.id;
+      await _persistS3Profiles();
+      await _storage.delete(key: _legacyRegionKey);
+      await _storage.delete(key: _legacyBucketKey);
+      await _storage.delete(key: _legacyAccessKey);
+      await _storage.delete(key: _legacySecretKey);
+      await _storage.delete(key: _legacySessionTokenKey);
+      return s3ProfilesSync;
+    }
+
+    final json = jsonDecode(value) as List<dynamic>;
+    _s3Profiles = json
+        .map(
+          (profile) =>
+              S3Profile.fromJson((profile as Map).cast<String, dynamic>()),
+        )
+        .toList();
+    _activeS3ProfileId = await _storage.read(key: _activeS3ProfileKey);
+    if (!_s3Profiles.any(
+      (profile) => profile.id == _activeS3ProfileId,
+    )) {
+      _activeS3ProfileId = _s3Profiles.firstOrNull?.id;
+    }
+    return s3ProfilesSync;
+  }
+
+  Future<AppConfig> writeConfig(AppConfig config) async {
+    await readS3Profiles();
     await _storage.write(key: _googleClientIdKey, value: config.googleClientId);
+    if (!config.s3Ready) return config;
+
+    final profileId =
+        config.s3AccountId ??
+        's3-${DateTime.now().microsecondsSinceEpoch}';
+    final profile = S3Profile(
+      id: profileId,
+      name: config.s3AccountName.trim().isEmpty
+          ? config.bucket
+          : config.s3AccountName.trim(),
+      region: config.region.trim(),
+      bucket: config.bucket.trim(),
+      accessKey: config.accessKey.trim(),
+      secretKey: config.secretKey,
+      sessionToken: config.sessionToken.trim(),
+    );
+    final existingIndex = _s3Profiles.indexWhere(
+      (item) => item.id == profileId,
+    );
+    if (existingIndex < 0) {
+      _s3Profiles.add(profile);
+    } else {
+      _s3Profiles[existingIndex] = profile;
+    }
+    _activeS3ProfileId = profile.id;
+    await _persistS3Profiles();
+    return AppConfig(
+      region: profile.region,
+      bucket: profile.bucket,
+      accessKey: profile.accessKey,
+      secretKey: profile.secretKey,
+      sessionToken: profile.sessionToken,
+      googleClientId: config.googleClientId,
+      s3AccountId: profile.id,
+      s3AccountName: profile.name,
+    );
+  }
+
+  Future<void> setActiveS3Profile(String profileId) async {
+    await readS3Profiles();
+    if (!_s3Profiles.any((profile) => profile.id == profileId)) {
+      throw ArgumentError.value(profileId, 'profileId', 'Unknown S3 profile');
+    }
+    _activeS3ProfileId = profileId;
+    await _storage.write(key: _activeS3ProfileKey, value: profileId);
+  }
+
+  Future<void> _persistS3Profiles() async {
+    await _storage.write(
+      key: _s3ProfilesKey,
+      value: jsonEncode(_s3Profiles.map((profile) => profile.toJson()).toList()),
+    );
+    final activeId = _activeS3ProfileId;
+    if (activeId == null) {
+      await _storage.delete(key: _activeS3ProfileKey);
+    } else {
+      await _storage.write(key: _activeS3ProfileKey, value: activeId);
+    }
+  }
+
+  Future<void> clearS3Profile(String profileId) async {
+    await readS3Profiles();
+    _s3Profiles.removeWhere((profile) => profile.id == profileId);
+    if (_activeS3ProfileId == profileId) {
+      _activeS3ProfileId = _s3Profiles.firstOrNull?.id;
+    }
+    await _persistS3Profiles();
   }
 
   Future<bool> hasGoogleSession() async {

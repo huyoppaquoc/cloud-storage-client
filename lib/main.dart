@@ -45,10 +45,16 @@ class CloudStorageApp extends StatelessWidget {
 }
 
 class StorageHomePage extends StatefulWidget {
-  const StorageHomePage({this.store, this.drive, super.key});
+  const StorageHomePage({
+    this.store,
+    this.drive,
+    this.s3ServiceBuilder,
+    super.key,
+  });
 
   final SecureConfigStore? store;
   final GoogleDriveService? drive;
+  final S3Service Function(AppConfig config)? s3ServiceBuilder;
 
   @override
   State<StorageHomePage> createState() => _StorageHomePageState();
@@ -57,7 +63,9 @@ class StorageHomePage extends StatefulWidget {
 class _StorageHomePageState extends State<StorageHomePage> {
   late final _store = widget.store ?? SecureConfigStore();
   late final _drive = widget.drive ?? GoogleDriveService(_store);
+  late final _s3ServiceBuilder = widget.s3ServiceBuilder ?? S3Service.new;
   AppConfig _config = AppConfig.empty;
+  List<S3Profile> _s3Profiles = [];
   List<GoogleSession> _googleAccounts = [];
   CloudProvider _provider = CloudProvider.s3;
   List<CloudFile> _files = [];
@@ -92,10 +100,12 @@ class _StorageHomePageState extends State<StorageHomePage> {
   Future<void> _initialize() async {
     try {
       final config = await _store.readConfig();
+      final s3Profiles = _store.s3ProfilesSync;
       final googleAccounts = await _store.readGoogleAccounts();
       if (!mounted) return;
       setState(() {
         _config = config;
+        _s3Profiles = s3Profiles;
         _googleAccounts = googleAccounts;
         _ready = true;
       });
@@ -146,7 +156,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
         return;
       }
       final files = provider == CloudProvider.s3
-          ? await S3Service(config).list(s3Prefix)
+          ? await _s3ServiceBuilder(config).list(s3Prefix)
           : await _drive.list(driveFolderId);
       if (!mounted || generation != _loadGeneration) return;
       setState(() => _files = files);
@@ -160,28 +170,117 @@ class _StorageHomePageState extends State<StorageHomePage> {
     }
   }
 
-  Future<void> _openSettings() async {
+  Future<void> _openSettings({bool addS3Profile = false}) async {
+    final settingsConfig = addS3Profile
+        ? AppConfig(
+            region: '',
+            bucket: '',
+            accessKey: '',
+            secretKey: '',
+            sessionToken: '',
+            googleClientId: _config.googleClientId,
+          )
+        : _config;
     final updated = await showDialog<AppConfig>(
       context: context,
-      builder: (context) => SettingsDialog(config: _config),
+      builder: (context) => SettingsDialog(
+        config: settingsConfig,
+        addingS3Profile: addS3Profile,
+      ),
     );
     if (updated == null) return;
 
     try {
       final previousClientId = _config.googleClientId;
-      await _store.writeConfig(updated);
+      final savedConfig = await _store.writeConfig(updated);
       if (previousClientId != updated.googleClientId) {
         await _store.clearAllGoogleSessions();
       }
       if (!mounted) return;
       setState(() {
-        _config = updated;
+        _config = savedConfig;
+        _s3Profiles = _store.s3ProfilesSync;
         _googleAccounts = _store.googleAccountsSync;
         _error = null;
       });
       await _loadFiles();
     } catch (error) {
       if (mounted) setState(() => _error = _friendlyError(error));
+    }
+  }
+
+  Future<void> _selectS3Profile(String profileId) async {
+    if (_working || profileId == _store.activeS3ProfileIdSync) return;
+    setState(() {
+      _working = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      await _store.setActiveS3Profile(profileId);
+      final config = await _store.readConfig();
+      if (!mounted) return;
+      setState(() {
+        _config = config;
+        _s3Profiles = _store.s3ProfilesSync;
+        _s3Prefix = '';
+        _filter = '';
+      });
+      await _loadFiles();
+    } catch (error) {
+      if (mounted) setState(() => _error = _friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _removeS3Profile() async {
+    final profile = _store.activeS3ProfileSync;
+    if (_working || profile == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove S3 account?'),
+        content: Text(
+          'Remove ${profile.name} (${profile.bucket}) from CloudShelf? '
+          'Its saved credentials will be deleted from this device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove account'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() {
+      _working = true;
+      _error = null;
+    });
+    try {
+      await _store.clearS3Profile(profile.id);
+      final config = await _store.readConfig();
+      if (!mounted) return;
+      setState(() {
+        _config = config;
+        _s3Profiles = _store.s3ProfilesSync;
+        _s3Prefix = '';
+        _notice = '${profile.name} removed from CloudShelf.';
+      });
+      await _loadFiles();
+      if (mounted) {
+        setState(() => _notice = '${profile.name} removed from CloudShelf.');
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = _friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _working = false);
     }
   }
 
@@ -305,7 +404,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
     });
     try {
       if (provider == CloudProvider.s3) {
-        await S3Service(config).upload(file, s3Prefix);
+        await _s3ServiceBuilder(config).upload(file, s3Prefix);
       } else {
         await _drive.upload(file, driveFolderId);
       }
@@ -331,6 +430,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
     if (_working) return;
     final provider = _provider;
     final config = _config;
+    final s3ServiceBuilder = _s3ServiceBuilder;
     Uri? directoryUri;
     try {
       directoryUri = await FilePicker.pickDirectory(
@@ -351,7 +451,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
     });
     try {
       final bytes = provider == CloudProvider.s3
-          ? await S3Service(config).download(file.id)
+          ? await s3ServiceBuilder(config).download(file.id)
           : await _drive.download(file);
       final destination = await _newDownloadFile(directory, file.downloadName);
       await destination.writeAsBytes(bytes, flush: true);
@@ -533,10 +633,14 @@ class _StorageHomePageState extends State<StorageHomePage> {
           const SizedBox(height: 10),
           _ProviderTile(
             title: 'Amazon S3',
-            subtitle: _config.s3Ready ? _config.bucket : 'Not configured',
+            subtitle: _s3Profiles.isEmpty
+                ? 'Not configured'
+                : _s3Profiles.length == 1
+                ? _s3Profiles.first.name
+                : '${_s3Profiles.length} accounts connected',
             icon: Icons.cloud_queue_rounded,
             selected: _provider == CloudProvider.s3,
-            connected: _config.s3Ready,
+            connected: _s3Profiles.isNotEmpty,
             onTap: _working ? null : () => _switchProvider(CloudProvider.s3),
           ),
           const SizedBox(height: 6),
@@ -610,6 +714,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
   }
 
   Widget _buildHeader(bool isConnected) {
+    final activeS3Profile = _store.activeS3ProfileSync;
     final activeGoogleAccount = _store.activeGoogleAccountSync;
     return Container(
       height: 82,
@@ -646,6 +751,51 @@ class _StorageHomePageState extends State<StorageHomePage> {
               ],
             ),
           ),
+          if (_provider == CloudProvider.s3 && _s3Profiles.isNotEmpty) ...[
+            Tooltip(
+              message: 'Switch S3 account',
+              child: SizedBox(
+                width: MediaQuery.sizeOf(context).width < 900 ? 96 : 170,
+                child: DropdownButton<String>(
+                  isExpanded: true,
+                  value: activeS3Profile?.id,
+                  underline: const SizedBox.shrink(),
+                  icon: const Icon(Icons.expand_more),
+                  onChanged: _working
+                      ? null
+                      : (profileId) {
+                          if (profileId != null) {
+                            _selectS3Profile(profileId);
+                          }
+                        },
+                  items: [
+                    for (final profile in _s3Profiles)
+                      DropdownMenuItem(
+                        value: profile.id,
+                        child: Text(
+                          profile.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Add S3 account',
+              onPressed: _working
+                  ? null
+                  : () => _openSettings(addS3Profile: true),
+              icon: const Icon(Icons.add_circle_outline),
+            ),
+            IconButton(
+              tooltip: 'Remove current S3 account',
+              onPressed: _working ? null : _removeS3Profile,
+              icon: const Icon(Icons.delete_outline),
+            ),
+            const SizedBox(width: 8),
+          ],
           if (_provider == CloudProvider.googleDrive &&
               _googleAccounts.isNotEmpty) ...[
             Tooltip(
@@ -967,9 +1117,14 @@ class _StorageHomePageState extends State<StorageHomePage> {
 }
 
 class SettingsDialog extends StatefulWidget {
-  const SettingsDialog({required this.config, super.key});
+  const SettingsDialog({
+    required this.config,
+    this.addingS3Profile = false,
+    super.key,
+  });
 
   final AppConfig config;
+  final bool addingS3Profile;
 
   @override
   State<SettingsDialog> createState() => _SettingsDialogState();
@@ -978,7 +1133,12 @@ class SettingsDialog extends StatefulWidget {
 class _SettingsDialogState extends State<SettingsDialog> {
   final _formKey = GlobalKey<FormState>();
   late final _regionController = TextEditingController(
-    text: widget.config.region.isEmpty ? 'us-east-1' : widget.config.region,
+    text: widget.config.region.isEmpty && widget.addingS3Profile
+        ? 'us-east-1'
+        : widget.config.region,
+  );
+  late final _s3AccountNameController = TextEditingController(
+    text: widget.config.s3AccountName,
   );
   late final _bucketController = TextEditingController(
     text: widget.config.bucket,
@@ -997,9 +1157,27 @@ class _SettingsDialogState extends State<SettingsDialog> {
   );
   bool _showSecret = false;
 
+  bool get _requiresS3 =>
+      widget.addingS3Profile ||
+      widget.config.s3AccountId != null ||
+      [
+        _regionController.text,
+        _bucketController.text,
+        _accessKeyController.text,
+        _secretController.text,
+      ].any((value) => value.trim().isNotEmpty);
+
+  String? _validateS3Field(String? value) {
+    if (_requiresS3 && (value == null || value.trim().isEmpty)) {
+      return 'Required for S3';
+    }
+    return null;
+  }
+
   @override
   void dispose() {
     _regionController.dispose();
+    _s3AccountNameController.dispose();
     _bucketController.dispose();
     _accessKeyController.dispose();
     _secretController.dispose();
@@ -1011,7 +1189,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Provider settings'),
+      title: Text(
+        widget.addingS3Profile ? 'Add S3 account' : 'Provider settings',
+      ),
       content: SizedBox(
         width: 520,
         child: Form(
@@ -1025,6 +1205,13 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   title: 'Amazon S3',
                 ),
                 const SizedBox(height: 12),
+                _SettingsField(
+                  controller: _s3AccountNameController,
+                  label: 'Account name',
+                  hint: 'Production',
+                  validator: _validateS3Field,
+                ),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
@@ -1032,6 +1219,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                         controller: _regionController,
                         label: 'AWS region',
                         hint: 'us-east-1',
+                        validator: _validateS3Field,
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -1040,6 +1228,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                         controller: _bucketController,
                         label: 'Bucket name',
                         hint: 'my-bucket',
+                        validator: _validateS3Field,
                       ),
                     ),
                   ],
@@ -1049,11 +1238,13 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   controller: _accessKeyController,
                   label: 'Access key ID',
                   hint: 'AKIA…',
+                  validator: _validateS3Field,
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _secretController,
                   obscureText: !_showSecret,
+                  validator: _validateS3Field,
                   decoration: InputDecoration(
                     labelText: 'Secret access key',
                     suffixIcon: IconButton(
@@ -1122,6 +1313,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
         secretKey: _secretController.text,
         sessionToken: _sessionTokenController.text.trim(),
         googleClientId: _googleClientIdController.text.trim(),
+        s3AccountId: widget.config.s3AccountId,
+        s3AccountName: _s3AccountNameController.text.trim(),
       ),
     );
   }
@@ -1132,16 +1325,19 @@ class _SettingsField extends StatelessWidget {
     required this.controller,
     required this.label,
     required this.hint,
+    this.validator,
   });
 
   final TextEditingController controller;
   final String label;
   final String hint;
+  final String? Function(String?)? validator;
 
   @override
   Widget build(BuildContext context) {
     return TextFormField(
       controller: controller,
+      validator: validator,
       decoration: InputDecoration(labelText: label, hintText: hint),
     );
   }

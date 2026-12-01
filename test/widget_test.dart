@@ -2,19 +2,72 @@ import 'package:cloud_storage_client/main.dart';
 import 'package:cloud_storage_client/models/cloud_file.dart';
 import 'package:cloud_storage_client/services/google_drive_service.dart';
 import 'package:cloud_storage_client/services/secure_config_store.dart';
+import 'package:cloud_storage_client/services/s3_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _MemoryConfigStore extends SecureConfigStore {
-  _MemoryConfigStore({List<GoogleSession> accounts = const []})
-    : accounts = List.of(accounts),
-      activeId = accounts.firstOrNull?.accountId;
+  _MemoryConfigStore({
+    List<GoogleSession> accounts = const [],
+    List<S3Profile> s3Profiles = const [],
+  }) : accounts = List.of(accounts),
+       s3Profiles = List.of(s3Profiles),
+       activeS3Id = s3Profiles.firstOrNull?.id,
+       activeId = accounts.firstOrNull?.accountId;
 
   final List<GoogleSession> accounts;
+  final List<S3Profile> s3Profiles;
+  String? activeS3Id;
   String? activeId;
 
   @override
-  Future<AppConfig> readConfig() async => AppConfig.empty;
+  Future<AppConfig> readConfig() async {
+    for (final profile in s3Profiles) {
+      if (profile.id == activeS3Id) {
+        return AppConfig(
+          region: profile.region,
+          bucket: profile.bucket,
+          accessKey: profile.accessKey,
+          secretKey: profile.secretKey,
+          sessionToken: profile.sessionToken,
+          googleClientId: '',
+          s3AccountId: profile.id,
+          s3AccountName: profile.name,
+        );
+      }
+    }
+    return AppConfig.empty;
+  }
+
+  @override
+  Future<List<S3Profile>> readS3Profiles() async => s3Profiles;
+
+  @override
+  List<S3Profile> get s3ProfilesSync => List.unmodifiable(s3Profiles);
+
+  @override
+  String? get activeS3ProfileIdSync => activeS3Id;
+
+  @override
+  S3Profile? get activeS3ProfileSync {
+    for (final profile in s3Profiles) {
+      if (profile.id == activeS3Id) return profile;
+    }
+    return null;
+  }
+
+  @override
+  Future<void> setActiveS3Profile(String profileId) async {
+    activeS3Id = profileId;
+  }
+
+  @override
+  Future<void> clearS3Profile(String profileId) async {
+    s3Profiles.removeWhere((profile) => profile.id == profileId);
+    if (activeS3Id == profileId) {
+      activeS3Id = s3Profiles.firstOrNull?.id;
+    }
+  }
 
   @override
   Future<bool> hasGoogleSession() async => activeGoogleAccountSync != null;
@@ -61,6 +114,13 @@ class _MemoryGoogleDriveService extends GoogleDriveService {
   void close() {}
 }
 
+class _MemoryS3Service extends S3Service {
+  _MemoryS3Service(super.config);
+
+  @override
+  Future<List<CloudFile>> list(String prefix) async => const [];
+}
+
 GoogleSession _account(String email, String name) => GoogleSession(
   accountId: email.toLowerCase(),
   email: email,
@@ -68,6 +128,16 @@ GoogleSession _account(String email, String name) => GoogleSession(
   accessToken: 'token-$email',
   refreshToken: 'refresh-$email',
   expiresAt: DateTime.utc(2030),
+);
+
+S3Profile _s3Profile(String id, String name) => S3Profile(
+  id: id,
+  name: name,
+  region: 'us-east-1',
+  bucket: '$id-bucket',
+  accessKey: '$id-access',
+  secretKey: '$id-secret',
+  sessionToken: '',
 );
 
 Future<void> _pumpHome(
@@ -79,6 +149,7 @@ Future<void> _pumpHome(
       home: StorageHomePage(
         store: store,
         drive: _MemoryGoogleDriveService(store),
+        s3ServiceBuilder: _MemoryS3Service.new,
       ),
     ),
   );
@@ -131,5 +202,33 @@ void main() {
 
     expect(store.accounts, hasLength(1));
     expect(store.activeId, 'first@example.com');
+  });
+
+  testWidgets('switches between saved S3 accounts', (tester) async {
+    final store = _MemoryConfigStore(
+      s3Profiles: [
+        _s3Profile('production', 'Production'),
+        _s3Profile('development', 'Development'),
+      ],
+    );
+    await _pumpHome(tester, store: store);
+
+    expect(find.text('2 accounts connected'), findsOneWidget);
+    expect(store.activeS3Id, 'production');
+
+    await tester.tap(find.byTooltip('Switch S3 account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Development').last);
+    await tester.pumpAndSettle();
+
+    expect(store.activeS3Id, 'development');
+
+    await tester.tap(find.byTooltip('Remove current S3 account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove account'));
+    await tester.pumpAndSettle();
+
+    expect(store.s3Profiles, hasLength(1));
+    expect(store.activeS3Id, 'production');
   });
 }
