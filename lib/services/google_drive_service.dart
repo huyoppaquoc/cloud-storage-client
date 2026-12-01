@@ -43,7 +43,7 @@ class GoogleDriveService {
           'response_type': 'code',
           'scope': _driveScope,
           'access_type': 'offline',
-          'prompt': 'consent',
+          'prompt': 'select_account consent',
           'state': state,
           'code_challenge': challenge,
           'code_challenge_method': 'S256',
@@ -96,9 +96,33 @@ class GoogleDriveService {
         },
       );
       final tokens = _decodeTokenResponse(tokenResponse);
+      final accessToken = tokens['access_token'] as String;
+      final profileResponse = await _client.get(
+        Uri.https('www.googleapis.com', '/drive/v3/about', {
+          'fields': 'user(displayName,emailAddress)',
+        }),
+        headers: {'authorization': 'Bearer $accessToken'},
+      );
+      if (profileResponse.statusCode < 200 ||
+          profileResponse.statusCode >= 300) {
+        throw Exception(
+          _googleError(profileResponse.statusCode, profileResponse.body),
+        );
+      }
+      final profile = jsonDecode(profileResponse.body) as Map<String, dynamic>;
+      final user = profile['user'] as Map<String, dynamic>?;
+      final email = user?['emailAddress'] as String?;
+      if (email == null || email.isEmpty) {
+        throw const FormatException(
+          'Google Drive did not return an account email address.',
+        );
+      }
       await _store.writeGoogleSession(
         GoogleSession(
-          accessToken: tokens['access_token'] as String,
+          accountId: email.toLowerCase(),
+          email: email,
+          displayName: user?['displayName'] as String? ?? '',
+          accessToken: accessToken,
           refreshToken: tokens['refresh_token'] as String?,
           expiresAt: DateTime.now().add(
             Duration(seconds: tokens['expires_in'] as int? ?? 3600),
@@ -245,6 +269,9 @@ class GoogleDriveService {
     );
     final tokens = _decodeTokenResponse(response);
     session = GoogleSession(
+      accountId: session.accountId,
+      email: session.email,
+      displayName: session.displayName,
       accessToken: tokens['access_token'] as String,
       refreshToken: tokens['refresh_token'] as String? ?? refreshToken,
       expiresAt: DateTime.now().add(

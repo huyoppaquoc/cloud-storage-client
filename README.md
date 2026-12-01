@@ -36,6 +36,10 @@ and paths the client should access.
 4. Enter that client ID in **Provider settings**, select Google Drive, and choose
    **Connect Google**. Sign-in opens in the system browser and returns through a
    temporary loopback connection on this computer.
+5. To add more accounts, choose **Add Google Drive account** in the header and
+   sign in with a different Google account. Use the account dropdown to switch
+   between connected drives; removing an account only clears its saved session
+   from this device.
 
 The client requests Drive access to list, upload, and download files. Google
 Workspace documents and spreadsheets download as PDF files.

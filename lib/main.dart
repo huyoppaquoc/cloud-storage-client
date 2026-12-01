@@ -45,9 +45,10 @@ class CloudStorageApp extends StatelessWidget {
 }
 
 class StorageHomePage extends StatefulWidget {
-  const StorageHomePage({this.store, super.key});
+  const StorageHomePage({this.store, this.drive, super.key});
 
   final SecureConfigStore? store;
+  final GoogleDriveService? drive;
 
   @override
   State<StorageHomePage> createState() => _StorageHomePageState();
@@ -55,8 +56,9 @@ class StorageHomePage extends StatefulWidget {
 
 class _StorageHomePageState extends State<StorageHomePage> {
   late final _store = widget.store ?? SecureConfigStore();
-  late final _drive = GoogleDriveService(_store);
+  late final _drive = widget.drive ?? GoogleDriveService(_store);
   AppConfig _config = AppConfig.empty;
+  List<GoogleSession> _googleAccounts = [];
   CloudProvider _provider = CloudProvider.s3;
   List<CloudFile> _files = [];
   String _s3Prefix = '';
@@ -90,10 +92,11 @@ class _StorageHomePageState extends State<StorageHomePage> {
   Future<void> _initialize() async {
     try {
       final config = await _store.readConfig();
-      await _store.hasGoogleSession();
+      final googleAccounts = await _store.readGoogleAccounts();
       if (!mounted) return;
       setState(() {
         _config = config;
+        _googleAccounts = googleAccounts;
         _ready = true;
       });
       if (config.s3Ready) {
@@ -168,11 +171,12 @@ class _StorageHomePageState extends State<StorageHomePage> {
       final previousClientId = _config.googleClientId;
       await _store.writeConfig(updated);
       if (previousClientId != updated.googleClientId) {
-        await _store.clearGoogleSession();
+        await _store.clearAllGoogleSessions();
       }
       if (!mounted) return;
       setState(() {
         _config = updated;
+        _googleAccounts = _store.googleAccountsSync;
         _error = null;
       });
       await _loadFiles();
@@ -194,8 +198,9 @@ class _StorageHomePageState extends State<StorageHomePage> {
     try {
       await _drive.connect(_config.googleClientId.trim());
       if (!mounted) return;
+      setState(() => _googleAccounts = _store.googleAccountsSync);
       await _loadFiles();
-      if (mounted) setState(() => _notice = 'Google Drive connected.');
+      if (mounted) setState(() => _notice = 'Google Drive account connected.');
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = _friendlyError(error));
@@ -205,16 +210,67 @@ class _StorageHomePageState extends State<StorageHomePage> {
   }
 
   Future<void> _disconnectGoogleDrive() async {
+    final account = _store.activeGoogleAccountSync;
+    if (account == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove Google account?'),
+        content: Text(
+          'Remove ${account.label} from CloudShelf? '
+          'This only removes its saved session from this device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove account'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
     try {
-      await _store.clearGoogleSession();
+      await _store.clearGoogleSession(account.accountId);
       if (!mounted) return;
+      final accounts = await _store.readGoogleAccounts();
       setState(() {
-        _files = [];
+        _googleAccounts = accounts;
         _driveFolders.clear();
-        _notice = 'Google Drive disconnected.';
+        _notice = '${account.label} removed from CloudShelf.';
       });
+      await _loadFiles();
+      if (mounted) {
+        setState(() => _notice = '${account.label} removed from CloudShelf.');
+      }
     } catch (error) {
       if (mounted) setState(() => _error = _friendlyError(error));
+    }
+  }
+
+  Future<void> _selectGoogleAccount(String accountId) async {
+    if (_working || accountId == _store.activeGoogleAccountIdSync) return;
+    setState(() {
+      _working = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      await _store.setActiveGoogleAccount(accountId);
+      if (!mounted) return;
+      setState(() {
+        _googleAccounts = _store.googleAccountsSync;
+        _driveFolders.clear();
+        _filter = '';
+      });
+      await _loadFiles();
+    } catch (error) {
+      if (mounted) setState(() => _error = _friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _working = false);
     }
   }
 
@@ -387,7 +443,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
   Widget build(BuildContext context) {
     final isConnected = _provider == CloudProvider.s3
         ? _config.s3Ready
-        : _store.hasGoogleSessionSync;
+        : _googleAccounts.isNotEmpty;
     final visibleFiles = _files
         .where(
           (file) => file.name.toLowerCase().contains(_filter.toLowerCase()),
@@ -486,12 +542,14 @@ class _StorageHomePageState extends State<StorageHomePage> {
           const SizedBox(height: 6),
           _ProviderTile(
             title: 'Google Drive',
-            subtitle: _store.hasGoogleSessionSync
-                ? 'Connected'
-                : 'Sign in to connect',
+            subtitle: _googleAccounts.isEmpty
+                ? 'Sign in to connect'
+                : _googleAccounts.length == 1
+                ? '1 account connected'
+                : '${_googleAccounts.length} accounts connected',
             icon: Icons.add_to_drive_rounded,
             selected: _provider == CloudProvider.googleDrive,
-            connected: _store.hasGoogleSessionSync,
+            connected: _googleAccounts.isNotEmpty,
             onTap: _working
                 ? null
                 : () => _switchProvider(CloudProvider.googleDrive),
@@ -552,6 +610,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
   }
 
   Widget _buildHeader(bool isConnected) {
+    final activeGoogleAccount = _store.activeGoogleAccountSync;
     return Container(
       height: 82,
       padding: const EdgeInsets.symmetric(horizontal: 28),
@@ -568,6 +627,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
               children: [
                 Text(
                   _provider == CloudProvider.s3 ? 'Amazon S3' : 'Google Drive',
+                  maxLines: 1,
                   style: const TextStyle(
                     fontSize: 21,
                     fontWeight: FontWeight.w700,
@@ -580,11 +640,58 @@ class _StorageHomePageState extends State<StorageHomePage> {
                     color: Colors.blueGrey.shade600,
                     fontSize: 12,
                   ),
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
           ),
+          if (_provider == CloudProvider.googleDrive &&
+              _googleAccounts.isNotEmpty) ...[
+            Tooltip(
+              message: 'Switch Google Drive account',
+              child: SizedBox(
+                width: MediaQuery.sizeOf(context).width < 900 ? 96 : 170,
+                child: DropdownButton<String>(
+                  isExpanded: true,
+                  value: activeGoogleAccount?.accountId,
+                  underline: const SizedBox.shrink(),
+                  icon: const Icon(Icons.expand_more),
+                  onChanged: _working
+                      ? null
+                      : (accountId) {
+                          if (accountId != null) {
+                            _selectGoogleAccount(accountId);
+                          }
+                        },
+                  items: [
+                    for (final account in _googleAccounts)
+                      DropdownMenuItem(
+                        value: account.accountId,
+                        child: Text(
+                          account.email.isEmpty
+                              ? account.label
+                              : account.email,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Add Google Drive account',
+              onPressed: _working ? null : _connectGoogleDrive,
+              icon: const Icon(Icons.person_add_alt_1_outlined),
+            ),
+            IconButton(
+              tooltip: 'Remove current Google account',
+              onPressed: _working ? null : _disconnectGoogleDrive,
+              icon: const Icon(Icons.logout),
+            ),
+            const SizedBox(width: 8),
+          ],
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
             decoration: BoxDecoration(
@@ -616,15 +723,6 @@ class _StorageHomePageState extends State<StorageHomePage> {
               ],
             ),
           ),
-          if (_provider == CloudProvider.googleDrive &&
-              _store.hasGoogleSessionSync) ...[
-            const SizedBox(width: 12),
-            IconButton(
-              tooltip: 'Disconnect Google Drive',
-              onPressed: _working ? null : _disconnectGoogleDrive,
-              icon: const Icon(Icons.logout),
-            ),
-          ],
         ],
       ),
     );
@@ -632,9 +730,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
 
   Widget _buildToolbar() {
     final isGoogle = _provider == CloudProvider.googleDrive;
-    final isConnected = isGoogle
-        ? _store.hasGoogleSessionSync
-        : _config.s3Ready;
+    final isConnected = isGoogle ? _googleAccounts.isNotEmpty : _config.s3Ready;
     return Row(
       children: [
         if ((_provider == CloudProvider.s3 && _s3Prefix.isNotEmpty) ||
