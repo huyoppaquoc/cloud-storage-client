@@ -192,7 +192,10 @@ class _StorageHomePageState extends State<StorageHomePage> {
     }
   }
 
-  Future<void> _openSettings({bool addS3Profile = false}) async {
+  Future<void> _openSettings({
+    bool addS3Profile = false,
+    bool googleDriveOnly = false,
+  }) async {
     final settingsConfig = addS3Profile
         ? AppConfig(
             region: '',
@@ -206,8 +209,11 @@ class _StorageHomePageState extends State<StorageHomePage> {
         : _config;
     final updated = await showDialog<AppConfig>(
       context: context,
-      builder: (context) =>
-          SettingsDialog(config: settingsConfig, addingS3Profile: addS3Profile),
+      builder: (context) => SettingsDialog(
+        config: settingsConfig,
+        addingS3Profile: addS3Profile,
+        googleDriveOnly: googleDriveOnly,
+      ),
     );
     if (updated == null) return;
 
@@ -308,7 +314,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
   Future<void> _connectGoogleDrive() async {
     if (_config.googleClientId.trim().isEmpty ||
         _config.googleClientSecret.trim().isEmpty) {
-      await _openSettings();
+      await _openSettings(googleDriveOnly: true);
       if (_config.googleClientId.trim().isEmpty ||
           _config.googleClientSecret.trim().isEmpty) {
         return;
@@ -739,7 +745,11 @@ class _StorageHomePageState extends State<StorageHomePage> {
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
-            onPressed: _working ? null : _openSettings,
+            onPressed: _working
+                ? null
+                : () => _openSettings(
+                    googleDriveOnly: _provider == CloudProvider.googleDrive,
+                  ),
             icon: const Icon(Icons.settings_outlined, size: 18),
             label: const Text('Provider settings'),
           ),
@@ -1074,7 +1084,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
                   )
                 else
                   FilledButton.icon(
-                    onPressed: _openSettings,
+                    onPressed: () => _openSettings(),
                     icon: const Icon(Icons.tune),
                     label: const Text('Configure S3'),
                   ),
@@ -1380,11 +1390,13 @@ class SettingsDialog extends StatefulWidget {
   const SettingsDialog({
     required this.config,
     this.addingS3Profile = false,
+    this.googleDriveOnly = false,
     super.key,
   });
 
   final AppConfig config;
   final bool addingS3Profile;
+  final bool googleDriveOnly;
 
   @override
   State<SettingsDialog> createState() => _SettingsDialogState();
@@ -1424,15 +1436,17 @@ class _SettingsDialogState extends State<SettingsDialog> {
   bool _showSecret = false;
   bool _showGoogleClientSecret = false;
 
-  bool get _requiresS3 =>
-      widget.addingS3Profile ||
-      widget.config.s3AccountId != null ||
-      [
-        _regionController.text,
-        _bucketController.text,
-        _accessKeyController.text,
-        _secretController.text,
-      ].any((value) => value.trim().isNotEmpty);
+  bool get _requiresS3 {
+    if (widget.googleDriveOnly) return false;
+    return widget.addingS3Profile ||
+        widget.config.s3AccountId != null ||
+        [
+          _regionController.text,
+          _bucketController.text,
+          _accessKeyController.text,
+          _secretController.text,
+        ].any((value) => value.trim().isNotEmpty);
+  }
 
   String? _validateS3Field(String? value) {
     if (_requiresS3 && (value == null || value.trim().isEmpty)) {
@@ -1459,7 +1473,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(
-        widget.addingS3Profile ? 'Add S3 account' : 'Provider settings',
+        widget.addingS3Profile
+            ? 'Add S3 account'
+            : widget.googleDriveOnly
+            ? 'Google Drive settings'
+            : 'S3 settings',
       ),
       content: SizedBox(
         width: 520,
@@ -1469,122 +1487,126 @@ class _SettingsDialogState extends State<SettingsDialog> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const _SettingsSectionTitle(
-                  icon: Icons.cloud_queue_rounded,
-                  title: 'S3-compatible storage',
-                ),
-                const SizedBox(height: 12),
-                _SettingsField(
-                  controller: _s3AccountNameController,
-                  label: 'Account name',
-                  hint: 'Production',
-                  validator: _validateS3Field,
-                ),
-                const SizedBox(height: 12),
-                _SettingsField(
-                  controller: _endpointController,
-                  label: 'Custom endpoint URL (optional)',
-                  hint: 'https://storage.example.com',
-                  validator: _validateEndpoint,
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _SettingsField(
-                        controller: _regionController,
-                        label: 'Region',
-                        hint: 'us-east-1',
-                        validator: _validateS3Field,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _SettingsField(
-                        controller: _bucketController,
-                        label: 'Bucket name',
-                        hint: 'my-bucket',
-                        validator: _validateS3Field,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                _SettingsField(
-                  controller: _accessKeyController,
-                  label: 'Access key ID',
-                  hint: 'AKIA…',
-                  validator: _validateS3Field,
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _secretController,
-                  obscureText: !_showSecret,
-                  validator: _validateS3Field,
-                  decoration: InputDecoration(
-                    labelText: 'Secret access key',
-                    suffixIcon: IconButton(
-                      tooltip: _showSecret ? 'Hide key' : 'Show key',
-                      onPressed: () =>
-                          setState(() => _showSecret = !_showSecret),
-                      icon: Icon(
-                        _showSecret ? Icons.visibility_off : Icons.visibility,
-                      ),
-                    ),
+                if (!widget.googleDriveOnly) ...[
+                  const _SettingsSectionTitle(
+                    icon: Icons.cloud_queue_rounded,
+                    title: 'S3-compatible storage',
                   ),
-                ),
-                const SizedBox(height: 12),
-                _SettingsField(
-                  controller: _sessionTokenController,
-                  label: 'Session token (optional)',
-                  hint: 'For temporary AWS credentials',
-                ),
-                const Padding(
-                  padding: EdgeInsets.only(top: 9, bottom: 22),
-                  child: Text(
-                    'Credentials are stored in Windows secure storage on this device.',
-                    style: TextStyle(fontSize: 12, color: Colors.blueGrey),
+                  const SizedBox(height: 12),
+                  _SettingsField(
+                    controller: _s3AccountNameController,
+                    label: 'Account name',
+                    hint: 'Production',
+                    validator: _validateS3Field,
                   ),
-                ),
-                const _SettingsSectionTitle(
-                  icon: Icons.add_to_drive_rounded,
-                  title: 'Google Drive',
-                ),
-                const SizedBox(height: 12),
-                _SettingsField(
-                  controller: _googleClientIdController,
-                  label: 'OAuth 2.0 Desktop client ID',
-                  hint: '…apps.googleusercontent.com',
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _googleClientSecretController,
-                  obscureText: !_showGoogleClientSecret,
-                  decoration: InputDecoration(
-                    labelText: 'OAuth 2.0 Desktop client secret',
-                    suffixIcon: IconButton(
-                      tooltip: _showGoogleClientSecret
-                          ? 'Hide secret'
-                          : 'Show secret',
-                      onPressed: () => setState(
-                        () =>
-                            _showGoogleClientSecret = !_showGoogleClientSecret,
+                  const SizedBox(height: 12),
+                  _SettingsField(
+                    controller: _endpointController,
+                    label: 'Custom endpoint URL (optional)',
+                    hint: 'https://storage.example.com',
+                    validator: _validateEndpoint,
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _SettingsField(
+                          controller: _regionController,
+                          label: 'Region',
+                          hint: 'us-east-1',
+                          validator: _validateS3Field,
+                        ),
                       ),
-                      icon: Icon(
-                        _showGoogleClientSecret
-                            ? Icons.visibility_off
-                            : Icons.visibility,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _SettingsField(
+                          controller: _bucketController,
+                          label: 'Bucket name',
+                          hint: 'my-bucket',
+                          validator: _validateS3Field,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _SettingsField(
+                    controller: _accessKeyController,
+                    label: 'Access key ID',
+                    hint: 'AKIA…',
+                    validator: _validateS3Field,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _secretController,
+                    obscureText: !_showSecret,
+                    validator: _validateS3Field,
+                    decoration: InputDecoration(
+                      labelText: 'Secret access key',
+                      suffixIcon: IconButton(
+                        tooltip: _showSecret ? 'Hide key' : 'Show key',
+                        onPressed: () =>
+                            setState(() => _showSecret = !_showSecret),
+                        icon: Icon(
+                          _showSecret ? Icons.visibility_off : Icons.visibility,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                const Padding(
-                  padding: EdgeInsets.only(top: 9),
-                  child: Text(
-                    'Create a Desktop app OAuth client in Google Cloud and enable the Google Drive API. Enter both values from its downloaded JSON file.',
-                    style: TextStyle(fontSize: 12, color: Colors.blueGrey),
+                  const SizedBox(height: 12),
+                  _SettingsField(
+                    controller: _sessionTokenController,
+                    label: 'Session token (optional)',
+                    hint: 'For temporary AWS credentials',
                   ),
-                ),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 9, bottom: 22),
+                    child: Text(
+                      'Credentials are stored in Windows secure storage on this device.',
+                      style: TextStyle(fontSize: 12, color: Colors.blueGrey),
+                    ),
+                  ),
+                ],
+                if (widget.googleDriveOnly) ...[
+                  const _SettingsSectionTitle(
+                    icon: Icons.add_to_drive_rounded,
+                    title: 'Google Drive',
+                  ),
+                  const SizedBox(height: 12),
+                  _SettingsField(
+                    controller: _googleClientIdController,
+                    label: 'OAuth 2.0 Desktop client ID',
+                    hint: '…apps.googleusercontent.com',
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _googleClientSecretController,
+                    obscureText: !_showGoogleClientSecret,
+                    decoration: InputDecoration(
+                      labelText: 'OAuth 2.0 Desktop client secret',
+                      suffixIcon: IconButton(
+                        tooltip: _showGoogleClientSecret
+                            ? 'Hide secret'
+                            : 'Show secret',
+                        onPressed: () => setState(
+                          () => _showGoogleClientSecret =
+                              !_showGoogleClientSecret,
+                        ),
+                        icon: Icon(
+                          _showGoogleClientSecret
+                              ? Icons.visibility_off
+                              : Icons.visibility,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 9),
+                    child: Text(
+                      'Create a Desktop app OAuth client in Google Cloud and enable the Google Drive API. Enter both values from its downloaded JSON file.',
+                      style: TextStyle(fontSize: 12, color: Colors.blueGrey),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1605,14 +1627,30 @@ class _SettingsDialogState extends State<SettingsDialog> {
     Navigator.pop(
       context,
       AppConfig(
-        region: _regionController.text.trim(),
-        bucket: _bucketController.text.trim(),
-        accessKey: _accessKeyController.text.trim(),
-        secretKey: _secretController.text,
-        sessionToken: _sessionTokenController.text.trim(),
-        googleClientId: _googleClientIdController.text.trim(),
-        googleClientSecret: _googleClientSecretController.text.trim(),
-        endpoint: _endpointController.text.trim(),
+        region: widget.googleDriveOnly
+            ? widget.config.region
+            : _regionController.text.trim(),
+        bucket: widget.googleDriveOnly
+            ? widget.config.bucket
+            : _bucketController.text.trim(),
+        accessKey: widget.googleDriveOnly
+            ? widget.config.accessKey
+            : _accessKeyController.text.trim(),
+        secretKey: widget.googleDriveOnly
+            ? widget.config.secretKey
+            : _secretController.text,
+        sessionToken: widget.googleDriveOnly
+            ? widget.config.sessionToken
+            : _sessionTokenController.text.trim(),
+        googleClientId: widget.googleDriveOnly
+            ? _googleClientIdController.text.trim()
+            : widget.config.googleClientId,
+        googleClientSecret: widget.googleDriveOnly
+            ? _googleClientSecretController.text.trim()
+            : widget.config.googleClientSecret,
+        endpoint: widget.googleDriveOnly
+            ? widget.config.endpoint
+            : _endpointController.text.trim(),
         s3AccountId: widget.config.s3AccountId,
         s3AccountName: _s3AccountNameController.text.trim(),
       ),

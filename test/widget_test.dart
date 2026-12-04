@@ -237,6 +237,26 @@ void main() {
 
     expect(find.text('Connect your Google Drive'), findsOneWidget);
     expect(find.text('Continue with Google'), findsOneWidget);
+
+    await tester.tap(find.text('Continue with Google'));
+    await tester.pumpAndSettle();
+
+    final settingsDialog = find.byType(AlertDialog);
+    expect(find.text('Google Drive settings'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: settingsDialog,
+        matching: find.text('S3-compatible storage'),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: settingsDialog,
+        matching: find.text('OAuth 2.0 Desktop client ID'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('shows provider setup instructions in Help & setup', (
@@ -314,5 +334,104 @@ void main() {
 
     expect(store.s3Profiles, hasLength(1));
     expect(store.activeS3Id, 'production');
+  });
+
+  testWidgets('S3 account settings show only fresh S3 fields', (tester) async {
+    final store = _MemoryConfigStore(
+      s3Profiles: [_s3Profile('existing', 'Existing account')],
+    );
+    await _pumpHome(tester, store: store);
+
+    await tester.tap(find.byTooltip('Add S3 account'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Add S3 account'), findsOneWidget);
+    final dialog = find.byType(AlertDialog);
+    expect(
+      find.descendant(of: dialog, matching: find.text('S3-compatible storage')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text('Google Drive')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: dialog,
+        matching: find.text('OAuth 2.0 Desktop client ID'),
+      ),
+      findsNothing,
+    );
+
+    final dialogFields = find.descendant(
+      of: dialog,
+      matching: find.byType(TextField),
+    );
+    expect(
+      tester.widget<TextField>(dialogFields.at(2)).controller!.text,
+      'us-east-1',
+    );
+    expect(
+      tester.widget<TextField>(dialogFields.at(3)).controller!.text,
+      isEmpty,
+    );
+    expect(
+      tester.widget<TextField>(dialogFields.at(4)).controller!.text,
+      isEmpty,
+    );
+  });
+
+  testWidgets('Google Drive settings preserve existing S3 configuration', (
+    tester,
+  ) async {
+    Future<AppConfig?>? settingsResult;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () {
+              settingsResult = showDialog<AppConfig>(
+                context: context,
+                builder: (_) => const SettingsDialog(
+                  config: AppConfig(
+                    region: 'us-west-2',
+                    bucket: 'existing-bucket',
+                    accessKey: 'existing-access-key',
+                    secretKey: 'existing-secret-key',
+                    sessionToken: '',
+                    googleClientId: 'old-client-id',
+                    googleClientSecret: 'old-client-secret',
+                    s3AccountId: 'existing-profile',
+                    s3AccountName: 'Existing profile',
+                  ),
+                  googleDriveOnly: true,
+                ),
+              );
+            },
+            child: const Text('Open settings'),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open settings'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Google Drive settings'), findsOneWidget);
+    expect(find.text('Google Drive'), findsOneWidget);
+    expect(find.text('S3-compatible storage'), findsNothing);
+    await tester.enterText(find.byType(TextFormField).first, 'new-client-id');
+    await tester.tap(find.text('Save settings'));
+    await tester.pumpAndSettle();
+
+    final updated = await settingsResult;
+    if (updated == null) fail('Saving Google Drive settings returned null');
+    expect(updated.googleClientId, 'new-client-id');
+    expect(updated.googleClientSecret, 'old-client-secret');
+    expect(updated.region, 'us-west-2');
+    expect(updated.bucket, 'existing-bucket');
+    expect(updated.accessKey, 'existing-access-key');
+    expect(updated.s3AccountId, 'existing-profile');
+    expect(updated.s3AccountName, 'Existing profile');
   });
 }
