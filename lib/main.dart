@@ -186,6 +186,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
             secretKey: '',
             sessionToken: '',
             googleClientId: _config.googleClientId,
+            googleClientSecret: _config.googleClientSecret,
           )
         : _config;
     final updated = await showDialog<AppConfig>(
@@ -290,9 +291,13 @@ class _StorageHomePageState extends State<StorageHomePage> {
   }
 
   Future<void> _connectGoogleDrive() async {
-    if (_config.googleClientId.trim().isEmpty) {
+    if (_config.googleClientId.trim().isEmpty ||
+        _config.googleClientSecret.trim().isEmpty) {
       await _openSettings();
-      if (_config.googleClientId.trim().isEmpty) return;
+      if (_config.googleClientId.trim().isEmpty ||
+          _config.googleClientSecret.trim().isEmpty) {
+        return;
+      }
     }
     setState(() {
       _working = true;
@@ -300,7 +305,10 @@ class _StorageHomePageState extends State<StorageHomePage> {
       _notice = 'Waiting for Google sign-in in your browser…';
     });
     try {
-      await _drive.connect(_config.googleClientId.trim());
+      await _drive.connect(
+        _config.googleClientId.trim(),
+        clientSecret: _config.googleClientSecret.trim(),
+      );
       if (!mounted) return;
       setState(() => _googleAccounts = _store.googleAccountsSync);
       await _loadFiles();
@@ -1388,7 +1396,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
   late final _googleClientIdController = TextEditingController(
     text: widget.config.googleClientId,
   );
+  late final _googleClientSecretController = TextEditingController(
+    text: widget.config.googleClientSecret,
+  );
   bool _showSecret = false;
+  bool _showGoogleClientSecret = false;
 
   bool get _requiresS3 =>
       widget.addingS3Profile ||
@@ -1416,6 +1428,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     _secretController.dispose();
     _sessionTokenController.dispose();
     _googleClientIdController.dispose();
+    _googleClientSecretController.dispose();
     super.dispose();
   }
 
@@ -1513,10 +1526,32 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   label: 'OAuth 2.0 Desktop client ID',
                   hint: '…apps.googleusercontent.com',
                 ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _googleClientSecretController,
+                  obscureText: !_showGoogleClientSecret,
+                  decoration: InputDecoration(
+                    labelText: 'OAuth 2.0 Desktop client secret',
+                    suffixIcon: IconButton(
+                      tooltip: _showGoogleClientSecret
+                          ? 'Hide secret'
+                          : 'Show secret',
+                      onPressed: () => setState(
+                        () =>
+                            _showGoogleClientSecret = !_showGoogleClientSecret,
+                      ),
+                      icon: Icon(
+                        _showGoogleClientSecret
+                            ? Icons.visibility_off
+                            : Icons.visibility,
+                      ),
+                    ),
+                  ),
+                ),
                 const Padding(
                   padding: EdgeInsets.only(top: 9),
                   child: Text(
-                    'Create a Desktop app OAuth client in Google Cloud and enable the Google Drive API.',
+                    'Create a Desktop app OAuth client in Google Cloud and enable the Google Drive API. Enter both values from its downloaded JSON file.',
                     style: TextStyle(fontSize: 12, color: Colors.blueGrey),
                   ),
                 ),
@@ -1546,6 +1581,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         secretKey: _secretController.text,
         sessionToken: _sessionTokenController.text.trim(),
         googleClientId: _googleClientIdController.text.trim(),
+        googleClientSecret: _googleClientSecretController.text.trim(),
         s3AccountId: widget.config.s3AccountId,
         s3AccountName: _s3AccountNameController.text.trim(),
       ),

@@ -31,6 +31,7 @@ class _MemoryConfigStore extends SecureConfigStore {
           secretKey: profile.secretKey,
           sessionToken: profile.sessionToken,
           googleClientId: '',
+          googleClientSecret: '',
           s3AccountId: profile.id,
           s3AccountName: profile.name,
         );

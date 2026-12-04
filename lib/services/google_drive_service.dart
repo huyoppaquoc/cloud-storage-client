@@ -18,10 +18,15 @@ class GoogleDriveService {
   final SecureConfigStore _store;
   final http.Client _client;
 
-  Future<void> connect(String clientId) async {
+  Future<void> connect(String clientId, {required String clientSecret}) async {
     if (clientId.isEmpty || !clientId.contains('.apps.googleusercontent.com')) {
       throw const FormatException(
         'Enter a valid Google OAuth Desktop client ID in Provider settings.',
+      );
+    }
+    if (clientSecret.isEmpty) {
+      throw const FormatException(
+        'Enter the Google OAuth Desktop client secret in Provider settings.',
       );
     }
 
@@ -89,6 +94,7 @@ class GoogleDriveService {
         headers: {'content-type': 'application/x-www-form-urlencoded'},
         body: {
           'client_id': clientId,
+          'client_secret': clientSecret,
           'code': code,
           'code_verifier': verifier,
           'grant_type': 'authorization_code',
@@ -277,12 +283,13 @@ class GoogleDriveService {
       );
     }
 
-    final clientId = (await _store.readConfig()).googleClientId;
+    final config = await _store.readConfig();
     final response = await _client.post(
       Uri.https('oauth2.googleapis.com', '/token'),
       headers: {'content-type': 'application/x-www-form-urlencoded'},
       body: {
-        'client_id': clientId,
+        'client_id': config.googleClientId,
+        'client_secret': config.googleClientSecret,
         'refresh_token': refreshToken,
         'grant_type': 'refresh_token',
       },

@@ -10,6 +10,7 @@ class AppConfig {
     required this.secretKey,
     required this.sessionToken,
     required this.googleClientId,
+    this.googleClientSecret = '',
     this.s3AccountId,
     this.s3AccountName = '',
   });
@@ -21,6 +22,7 @@ class AppConfig {
     secretKey: '',
     sessionToken: '',
     googleClientId: '',
+    googleClientSecret: '',
     s3AccountId: null,
     s3AccountName: '',
   );
@@ -31,6 +33,7 @@ class AppConfig {
   final String secretKey;
   final String sessionToken;
   final String googleClientId;
+  final String googleClientSecret;
   final String? s3AccountId;
   final String s3AccountName;
 
@@ -140,6 +143,7 @@ class SecureConfigStore {
   static const _s3ProfilesKey = 's3.profiles';
   static const _activeS3ProfileKey = 's3.active_profile';
   static const _googleClientIdKey = 'google.client_id';
+  static const _googleClientSecretKey = 'google.client_secret';
   static const _legacyGoogleSessionKey = 'google.session';
   static const _googleAccountsKey = 'google.accounts';
   static const _activeGoogleAccountKey = 'google.active_account';
@@ -197,6 +201,7 @@ class SecureConfigStore {
     await readS3Profiles();
     final profile = activeS3ProfileSync;
     final googleClientId = await _storage.read(key: _googleClientIdKey);
+    final googleClientSecret = await _storage.read(key: _googleClientSecretKey);
     return AppConfig(
       region: profile?.region ?? '',
       bucket: profile?.bucket ?? '',
@@ -204,6 +209,7 @@ class SecureConfigStore {
       secretKey: profile?.secretKey ?? '',
       sessionToken: profile?.sessionToken ?? '',
       googleClientId: googleClientId ?? '',
+      googleClientSecret: googleClientSecret ?? '',
       s3AccountId: profile?.id,
       s3AccountName: profile?.name ?? '',
     );
@@ -272,6 +278,10 @@ class SecureConfigStore {
   Future<AppConfig> writeConfig(AppConfig config) async {
     await readS3Profiles();
     await _storage.write(key: _googleClientIdKey, value: config.googleClientId);
+    await _storage.write(
+      key: _googleClientSecretKey,
+      value: config.googleClientSecret,
+    );
     if (!config.s3Ready) return config;
 
     final profileId =
@@ -305,6 +315,7 @@ class SecureConfigStore {
       secretKey: profile.secretKey,
       sessionToken: profile.sessionToken,
       googleClientId: config.googleClientId,
+      googleClientSecret: config.googleClientSecret,
       s3AccountId: profile.id,
       s3AccountName: profile.name,
     );

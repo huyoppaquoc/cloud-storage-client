@@ -63,9 +63,11 @@ device. Existing S3 settings are migrated to a profile automatically.
 1. In Google Cloud Console, create a project and enable the **Google Drive API**.
 2. Configure the OAuth consent screen for your organization or test users.
 3. Create an OAuth client ID with application type **Desktop app**.
-4. Enter that client ID in **Provider settings**, select Google Drive, and choose
-   **Connect Google**. Sign-in opens in the system browser and returns through a
-   temporary loopback connection on this computer.
+4. Enter the client ID and client secret from the downloaded client JSON in
+   **Provider settings**, select Google Drive, and choose **Connect Google**.
+   Sign-in opens in the system browser and returns through a temporary loopback
+   connection on this computer. Credentials are stored in the device's secure
+   storage.
 5. To add more accounts, choose **Add Google Drive account** in the header and
    sign in with a different Google account. Use the account dropdown to switch
    between connected drives; removing an account only clears its saved session
