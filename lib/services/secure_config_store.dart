@@ -11,6 +11,7 @@ class AppConfig {
     required this.sessionToken,
     required this.googleClientId,
     this.googleClientSecret = '',
+    this.endpoint = '',
     this.s3AccountId,
     this.s3AccountName = '',
   });
@@ -23,6 +24,7 @@ class AppConfig {
     sessionToken: '',
     googleClientId: '',
     googleClientSecret: '',
+    endpoint: '',
     s3AccountId: null,
     s3AccountName: '',
   );
@@ -34,6 +36,7 @@ class AppConfig {
   final String sessionToken;
   final String googleClientId;
   final String googleClientSecret;
+  final String endpoint;
   final String? s3AccountId;
   final String s3AccountName;
 
@@ -53,6 +56,7 @@ class S3Profile {
     required this.accessKey,
     required this.secretKey,
     required this.sessionToken,
+    this.endpoint = '',
   });
 
   final String id;
@@ -62,6 +66,7 @@ class S3Profile {
   final String accessKey;
   final String secretKey;
   final String sessionToken;
+  final String endpoint;
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -71,6 +76,7 @@ class S3Profile {
     'accessKey': accessKey,
     'secretKey': secretKey,
     'sessionToken': sessionToken,
+    'endpoint': endpoint,
   };
 
   factory S3Profile.fromJson(Map<String, dynamic> json) => S3Profile(
@@ -81,6 +87,7 @@ class S3Profile {
     accessKey: json['accessKey'] as String,
     secretKey: json['secretKey'] as String,
     sessionToken: json['sessionToken'] as String? ?? '',
+    endpoint: json['endpoint'] as String? ?? '',
   );
 }
 
@@ -210,6 +217,7 @@ class SecureConfigStore {
       sessionToken: profile?.sessionToken ?? '',
       googleClientId: googleClientId ?? '',
       googleClientSecret: googleClientSecret ?? '',
+      endpoint: profile?.endpoint ?? '',
       s3AccountId: profile?.id,
       s3AccountName: profile?.name ?? '',
     );
@@ -297,6 +305,7 @@ class SecureConfigStore {
       accessKey: config.accessKey.trim(),
       secretKey: config.secretKey,
       sessionToken: config.sessionToken.trim(),
+      endpoint: config.endpoint.trim(),
     );
     final existingIndex = _s3Profiles.indexWhere(
       (item) => item.id == profileId,
@@ -314,6 +323,7 @@ class SecureConfigStore {
       accessKey: profile.accessKey,
       secretKey: profile.secretKey,
       sessionToken: profile.sessionToken,
+      endpoint: profile.endpoint,
       googleClientId: config.googleClientId,
       googleClientSecret: config.googleClientSecret,
       s3AccountId: profile.id,

@@ -1,6 +1,6 @@
 # CloudShelf
 
-CloudShelf is a Flutter desktop client for browsing Amazon S3 buckets and
+CloudShelf is a Flutter desktop client for browsing S3-compatible storage and
 Google Drive. It supports folder navigation, file uploads, and downloads on
 Windows and Linux.
 
@@ -45,16 +45,18 @@ in the desktop session.
 Open **Help & setup** in the app sidebar for the same provider and transfer
 instructions.
 
-## Connect Amazon S3
+## Connect S3-compatible storage
 
-Open **Provider settings** and enter the AWS region, bucket name, access key ID,
-secret access key, and (if using temporary credentials) session token. The IAM
-identity needs `s3:ListBucket` on the bucket and `s3:GetObject` /
-`s3:PutObject` on its objects. Use a least-privilege policy scoped to the bucket
-and paths the client should access.
+Open **Provider settings** and enter the region, bucket name, access key ID,
+secret access key, and (if using temporary credentials) session token. Leave
+**Custom endpoint URL** blank for Amazon S3; for another S3-compatible provider,
+enter its HTTP or HTTPS endpoint URL. The client uses path-style bucket
+addressing. The credentials need permission to list the bucket and read/write
+its objects. Use least-privilege credentials scoped to the bucket and paths the
+client should access.
 
-To connect additional AWS accounts or buckets, choose **Add S3 account** in the
-header and save a separate named profile. Use the account dropdown to switch
+To connect additional storage accounts or buckets, choose **Add S3 account** in
+the header and save a separate named profile. Use the account dropdown to switch
 profiles; removing one only deletes that profile's saved credentials from this
 device. Existing S3 settings are migrated to a profile automatically.
 

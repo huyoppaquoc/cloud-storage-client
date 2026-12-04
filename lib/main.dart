@@ -13,6 +13,21 @@ void main() {
   runApp(const CloudStorageApp());
 }
 
+String? _validateEndpoint(String? value) {
+  if (value == null || value.trim().isEmpty) return null;
+  final endpoint = Uri.tryParse(value.trim());
+  if (endpoint == null ||
+      !endpoint.hasAuthority ||
+      endpoint.host.isEmpty ||
+      !const {'http', 'https'}.contains(endpoint.scheme) ||
+      endpoint.userInfo.isNotEmpty ||
+      endpoint.hasQuery ||
+      endpoint.hasFragment) {
+    return 'Enter an HTTP or HTTPS endpoint URL without credentials, query, or fragment';
+  }
+  return null;
+}
+
 class CloudStorageApp extends StatelessWidget {
   const CloudStorageApp({super.key});
 
@@ -430,7 +445,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
       await _loadFiles();
       if (mounted) {
         final destination = provider == CloudProvider.s3
-            ? 'Amazon S3'
+            ? 'S3-compatible storage'
             : 'Google Drive';
         setState(
           () => _notice = '${selectedFile.name} uploaded to $destination.',
@@ -652,7 +667,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
           const _SectionLabel('STORAGE'),
           const SizedBox(height: 10),
           _ProviderTile(
-            title: 'Amazon S3',
+            title: 'S3-compatible storage',
             subtitle: _s3Profiles.isEmpty
                 ? 'Not configured'
                 : _s3Profiles.length == 1
@@ -762,7 +777,9 @@ class _StorageHomePageState extends State<StorageHomePage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _provider == CloudProvider.s3 ? 'Amazon S3' : 'Google Drive',
+                  _provider == CloudProvider.s3
+                      ? 'S3-compatible storage'
+                      : 'Google Drive',
                   maxLines: 1,
                   style: const TextStyle(
                     fontSize: 21,
@@ -1031,7 +1048,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
                 Text(
                   isGoogle
                       ? 'Connect your Google Drive'
-                      : 'Connect an S3 bucket',
+                      : 'Connect S3-compatible storage',
                   style: const TextStyle(
                     fontSize: 21,
                     fontWeight: FontWeight.w700,
@@ -1041,7 +1058,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
                 Text(
                   isGoogle
                       ? 'Sign in securely with Google to browse, upload, and download your Drive files.'
-                      : 'Add your AWS region, bucket, and access credentials to manage files.',
+                      : 'Add a region, bucket, and access credentials. Optionally enter a custom endpoint for S3-compatible providers.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Colors.blueGrey.shade700,
@@ -1206,15 +1223,17 @@ class _HelpDialog extends StatelessWidget {
                 ),
                 SizedBox(height: 20),
                 _HelpSection(
-                  title: 'Amazon S3',
+                  title: 'S3-compatible storage',
                   icon: Icons.cloud_queue_rounded,
                   children: [
                     _HelpStep(
                       number: '1',
                       text:
-                          'Open Provider settings and enter an account name, AWS '
+                          'Open Provider settings and enter an account name, '
                           'region, bucket, access key ID, and secret access key. '
-                          'Enter a session token when using temporary credentials.',
+                          'Leave the custom endpoint blank for Amazon S3, or '
+                          'enter an S3-compatible provider endpoint. Enter a '
+                          'session token when using temporary credentials.',
                     ),
                     _HelpStep(
                       number: '2',
@@ -1384,6 +1403,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
   late final _bucketController = TextEditingController(
     text: widget.config.bucket,
   );
+  late final _endpointController = TextEditingController(
+    text: widget.config.endpoint,
+  );
   late final _accessKeyController = TextEditingController(
     text: widget.config.accessKey,
   );
@@ -1424,6 +1446,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     _regionController.dispose();
     _s3AccountNameController.dispose();
     _bucketController.dispose();
+    _endpointController.dispose();
     _accessKeyController.dispose();
     _secretController.dispose();
     _sessionTokenController.dispose();
@@ -1448,7 +1471,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
               children: [
                 const _SettingsSectionTitle(
                   icon: Icons.cloud_queue_rounded,
-                  title: 'Amazon S3',
+                  title: 'S3-compatible storage',
                 ),
                 const SizedBox(height: 12),
                 _SettingsField(
@@ -1458,12 +1481,19 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   validator: _validateS3Field,
                 ),
                 const SizedBox(height: 12),
+                _SettingsField(
+                  controller: _endpointController,
+                  label: 'Custom endpoint URL (optional)',
+                  hint: 'https://storage.example.com',
+                  validator: _validateEndpoint,
+                ),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
                       child: _SettingsField(
                         controller: _regionController,
-                        label: 'AWS region',
+                        label: 'Region',
                         hint: 'us-east-1',
                         validator: _validateS3Field,
                       ),
@@ -1582,6 +1612,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         sessionToken: _sessionTokenController.text.trim(),
         googleClientId: _googleClientIdController.text.trim(),
         googleClientSecret: _googleClientSecretController.text.trim(),
+        endpoint: _endpointController.text.trim(),
         s3AccountId: widget.config.s3AccountId,
         s3AccountName: _s3AccountNameController.text.trim(),
       ),

@@ -198,13 +198,39 @@ void main() {
     expect(shortcut.resourceKey, 'file-resource-key');
   });
 
+  test('loads legacy S3 profiles without a custom endpoint', () {
+    final profile = S3Profile.fromJson({
+      'id': 'legacy',
+      'name': 'Legacy bucket',
+      'region': 'us-east-1',
+      'bucket': 'legacy-bucket',
+      'accessKey': 'access',
+      'secretKey': 'secret',
+    });
+
+    expect(profile.endpoint, isEmpty);
+    expect(
+      S3Profile(
+        id: 'custom',
+        name: 'Custom storage',
+        region: 'us-east-1',
+        bucket: 'custom-bucket',
+        accessKey: 'access',
+        secretKey: 'secret',
+        sessionToken: '',
+        endpoint: 'https://storage.example.com',
+      ).toJson()['endpoint'],
+      'https://storage.example.com',
+    );
+  });
+
   testWidgets('shows provider setup and switches storage providers', (
     tester,
   ) async {
     final store = _MemoryConfigStore();
     await _pumpHome(tester, store: store);
 
-    expect(find.text('Connect an S3 bucket'), findsOneWidget);
+    expect(find.text('Connect S3-compatible storage'), findsOneWidget);
 
     await tester.tap(find.text('Google Drive'));
     await tester.pumpAndSettle();

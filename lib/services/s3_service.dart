@@ -8,8 +8,10 @@ import '../models/cloud_file.dart';
 import 'secure_config_store.dart';
 
 class S3Service {
-  S3Service(this.config)
-    : _host = 's3.${config.region}.amazonaws.com',
+  S3Service(AppConfig config) : this._(config, _endpointFor(config));
+
+  S3Service._(this.config, this._endpoint)
+    : _host = _endpoint.authority,
       _scope = AWSCredentialScope(
         region: config.region,
         service: AWSService.s3,
@@ -25,6 +27,7 @@ class S3Service {
       );
 
   final AppConfig config;
+  final Uri _endpoint;
   final String _host;
   final AWSCredentialScope _scope;
   final AWSSigV4Signer _signer;
@@ -41,7 +44,7 @@ class S3Service {
       };
       final token = continuationToken;
       if (token != null) query['continuation-token'] = token;
-      final uri = Uri.https(_host, '/${config.bucket}/', query);
+      final uri = _requestUri('', query: query);
       final response = await _send(
         AWSHttpRequest.get(uri, headers: {'host': _host}),
       );
@@ -93,7 +96,7 @@ class S3Service {
   }
 
   Future<List<int>> download(String key) async {
-    final uri = Uri.https(_host, '/${config.bucket}/$key');
+    final uri = _requestUri(key);
     final response = await _send(
       AWSHttpRequest.get(uri, headers: {'host': _host}),
     );
@@ -102,7 +105,7 @@ class S3Service {
 
   Future<void> upload(File file, String prefix) async {
     final key = '$prefix${file.uri.pathSegments.last}';
-    final uri = Uri.https(_host, '/${config.bucket}/$key');
+    final uri = _requestUri(key);
     final request = AWSStreamedHttpRequest.put(
       uri,
       body: file.openRead(),
@@ -126,18 +129,54 @@ class S3Service {
     return response;
   }
 
+  static Uri _endpointFor(AppConfig config) {
+    if (config.endpoint.trim().isEmpty) {
+      return Uri.https('s3.${config.region}.amazonaws.com', '');
+    }
+
+    final endpoint = Uri.tryParse(config.endpoint.trim());
+    if (endpoint == null ||
+        !endpoint.hasAuthority ||
+        endpoint.host.isEmpty ||
+        !const {'http', 'https'}.contains(endpoint.scheme) ||
+        endpoint.userInfo.isNotEmpty ||
+        endpoint.hasQuery ||
+        endpoint.hasFragment) {
+      throw const FormatException(
+        'S3 endpoint must be an HTTP or HTTPS URL without credentials, query, or fragment.',
+      );
+    }
+    return endpoint;
+  }
+
+  Uri _requestUri(String key, {Map<String, String>? query}) {
+    final pathSegments = _endpoint.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    pathSegments.add(config.bucket);
+    if (key.isEmpty) {
+      pathSegments.add('');
+    } else {
+      pathSegments.addAll(key.split('/'));
+    }
+    return _endpoint.replace(
+      pathSegments: pathSegments,
+      queryParameters: query,
+    );
+  }
+
   String _s3Error(int statusCode, String body) {
     try {
       final root = XmlDocument.parse(body).rootElement;
       final code = _childText(root, 'Code');
       final message = _childText(root, 'Message');
       if (message.isNotEmpty) {
-        return 'S3 request failed ($statusCode)${code.isEmpty ? '' : ' $code'}: $message';
+        return 'S3-compatible storage request failed ($statusCode)${code.isEmpty ? '' : ' $code'}: $message';
       }
     } on XmlException {
       // Some S3-compatible endpoints return a non-XML error body.
     }
-    return 'S3 request failed ($statusCode). Check the bucket, region, and IAM permissions.';
+    return 'S3-compatible storage request failed ($statusCode). Check the endpoint, bucket, region, and access permissions.';
   }
 
   String _childText(XmlNode node, String name) {
