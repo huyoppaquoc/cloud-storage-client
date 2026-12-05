@@ -42,6 +42,13 @@ keyring service, such as GNOME Keyring or KDE Wallet. File dialogs use the
 desktop's XDG File Chooser portal; a portal implementation should be available
 in the desktop session.
 
+## Automated releases
+
+Increase the `x.y.z` version in `pubspec.yaml` and push the change to `main`.
+GitHub Actions builds Windows and Linux release archives and publishes them on a
+GitHub Release tagged `vX.Y.Z`. Changing only the `+build` number does not
+trigger a release.
+
 Open **Help & setup** in the app sidebar for the same provider and transfer
 instructions.
 

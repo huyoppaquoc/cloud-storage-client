@@ -1,0 +1,124 @@
+name: Build and release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - pubspec.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.version.outputs.changed }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check for a version increase
+        id: version
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          def get_version(revision):
+              content = subprocess.check_output(
+                  ["git", "show", f"{revision}:pubspec.yaml"], text=True
+              )
+              match = re.search(
+                  r"^version:\s*([0-9]+\.[0-9]+\.[0-9]+)(?:\+[0-9]+)?\s*$",
+                  content,
+                  re.MULTILINE,
+              )
+              if match is None:
+                  raise ValueError(f"Could not read a valid version from {revision}:pubspec.yaml")
+              text = match.group(1)
+              return tuple(int(part) for part in text.split(".")), text
+
+          current, version = get_version("HEAD")
+          before_sha = os.environ["BEFORE_SHA"]
+          changed = False
+          if before_sha and set(before_sha) != {"0"}:
+              previous, _ = get_version(before_sha)
+              changed = current > previous
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"version={version}\n")
+              output.write(f"changed={str(changed).lower()}\n")
+          PY
+
+  build:
+    needs: check-version
+    if: needs.check-version.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: ubuntu-latest
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev
+      - run: flutter pub get
+      - name: Build Windows release
+        if: matrix.platform == 'windows'
+        run: flutter build windows --release
+      - name: Package Windows release
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+        run: |
+          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath "cloudshelf-windows-v$env:VERSION.zip"
+      - name: Build Linux release
+        if: matrix.platform == 'linux'
+        run: flutter build linux --release
+      - name: Package Linux release
+        if: matrix.platform == 'linux'
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+        run: |
+          tar -czf "cloudshelf-linux-v${VERSION}.tar.gz" -C build/linux/x64/release/bundle .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: cloudshelf-${{ matrix.platform }}-v${{ needs.check-version.outputs.version }}.*
+          if-no-files-found: error
+
+  publish:
+    needs: [check-version, build]
+    if: needs.check-version.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.check-version.outputs.version }}
+          name: CloudShelf v${{ needs.check-version.outputs.version }}
+          generate_release_notes: true
+          files: dist/*
+          fail_on_unmatched_files: true
