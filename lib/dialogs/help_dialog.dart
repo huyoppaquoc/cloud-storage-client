@@ -57,6 +57,14 @@ class HelpDialog extends StatelessWidget {
                           'Removing an account clears its saved session from this '
                           'device only.',
                     ),
+                    _HelpStep(
+                      number: '5',
+                      text:
+                          'Alternatively, select Use service account and choose '
+                          'its JSON key file. Share the Drive files or folders '
+                          'with the service account email first. Service accounts '
+                          'can browse and download shared files, but cannot upload.',
+                    ),
                   ],
                 ),
                 SizedBox(height: 20),
@@ -108,14 +116,16 @@ class HelpDialog extends StatelessWidget {
                       text:
                           'Choose Upload file to send a file to the open folder. '
                           'Choose the download icon on a file and select a local '
-                          'folder to save it.',
+                          'folder to save it. Upload is unavailable when using a '
+                          'Google service account.',
                     ),
                   ],
                 ),
                 SizedBox(height: 16),
                 Text(
                   'AWS credentials and Google sign-in sessions are stored in '
-                  'Windows secure storage on this device.',
+                  'secure storage on this device. Service account JSON keys are '
+                  'stored there too.',
                   style: TextStyle(
                     color: Color(0xFF52617A),
                     fontSize: 12,

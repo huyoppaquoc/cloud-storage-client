@@ -173,7 +173,12 @@ class _StorageHomePageState extends State<StorageHomePage> {
       final previousClientId = _config.googleClientId;
       final savedConfig = await _store.writeConfig(updated);
       if (previousClientId != updated.googleClientId) {
-        await _store.clearAllGoogleSessions();
+        final accounts = await _store.readGoogleAccounts();
+        for (final account in accounts) {
+          if (!account.isServiceAccount) {
+            await _store.clearGoogleSession(account.accountId);
+          }
+        }
       }
       if (!mounted) return;
       setState(() {
@@ -294,6 +299,43 @@ class _StorageHomePageState extends State<StorageHomePage> {
     }
   }
 
+  Future<void> _connectGoogleServiceAccount() async {
+    PlatformFile? selectedFile;
+    try {
+      selectedFile = await FilePicker.pickFile(
+        dialogTitle: 'Choose a Google service account JSON key',
+      );
+    } catch (error) {
+      if (mounted) setState(() => _error = _friendlyError(error));
+      return;
+    }
+    if (!mounted || selectedFile == null) return;
+
+    setState(() {
+      _working = true;
+      _error = null;
+      _notice = 'Connecting Google service account…';
+    });
+    try {
+      final credentialJson = await selectedFile.xFile.readAsString();
+      await _drive.connectServiceAccount(credentialJson);
+      if (!mounted) return;
+      setState(() => _googleAccounts = _store.googleAccountsSync);
+      await _loadFiles();
+      if (mounted) {
+        setState(
+          () => _notice =
+              'Google service account connected with read-only access.',
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = _friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
   Future<void> _disconnectGoogleDrive() async {
     final account = _store.activeGoogleAccountSync;
     if (account == null) return;
@@ -303,7 +345,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
         title: const Text('Remove Google account?'),
         content: Text(
           'Remove ${account.label} from CloudShelf? '
-          'This only removes its saved session from this device.',
+          'This removes its saved credentials from this device.',
         ),
         actions: [
           TextButton(
@@ -320,6 +362,9 @@ class _StorageHomePageState extends State<StorageHomePage> {
     if (confirmed != true) return;
     try {
       await _store.clearGoogleSession(account.accountId);
+      if (account.isServiceAccount) {
+        _drive.forgetServiceAccount(account.accountId);
+      }
       if (!mounted) return;
       final accounts = await _store.readGoogleAccounts();
       setState(() {
@@ -361,6 +406,14 @@ class _StorageHomePageState extends State<StorageHomePage> {
 
   Future<void> _upload() async {
     if (_working) return;
+    if (_provider == CloudProvider.googleDrive &&
+        _store.activeGoogleAccountSync?.isServiceAccount == true) {
+      setState(
+        () => _error =
+            'Google service accounts can only browse and download files.',
+      );
+      return;
+    }
     final provider = _provider;
     final config = _config;
     final s3Prefix = _s3Prefix;
@@ -844,6 +897,11 @@ class _StorageHomePageState extends State<StorageHomePage> {
               icon: const Icon(Icons.person_add_alt_1_outlined),
             ),
             IconButton(
+              tooltip: 'Add Google service account',
+              onPressed: _working ? null : _connectGoogleServiceAccount,
+              icon: const Icon(Icons.key_outlined),
+            ),
+            IconButton(
               tooltip: 'Remove current Google account',
               onPressed: _working ? null : _disconnectGoogleDrive,
               icon: const Icon(Icons.logout),
@@ -889,6 +947,8 @@ class _StorageHomePageState extends State<StorageHomePage> {
   Widget _buildToolbar() {
     final isGoogle = _provider == CloudProvider.googleDrive;
     final isConnected = isGoogle ? _googleAccounts.isNotEmpty : _config.s3Ready;
+    final isReadOnly =
+        isGoogle && _store.activeGoogleAccountSync?.isServiceAccount == true;
     return Row(
       children: [
         if ((_provider == CloudProvider.s3 && _s3Prefix.isNotEmpty) ||
@@ -932,6 +992,12 @@ class _StorageHomePageState extends State<StorageHomePage> {
             onPressed: _working ? null : _connectGoogleDrive,
             icon: const Icon(Icons.login, size: 18),
             label: const Text('Connect Google'),
+          )
+        else if (isReadOnly)
+          OutlinedButton.icon(
+            onPressed: null,
+            icon: const Icon(Icons.lock_outline, size: 18),
+            label: const Text('Read-only access'),
           )
         else
           FilledButton.icon(
@@ -1027,12 +1093,24 @@ class _StorageHomePageState extends State<StorageHomePage> {
                     height: 1.5,
                   ),
                 ),
-                const SizedBox(height: 23),
+                const SizedBox(height: 12),
                 if (isGoogle)
-                  FilledButton.icon(
-                    onPressed: _working ? null : _connectGoogleDrive,
-                    icon: const Icon(Icons.login),
-                    label: const Text('Continue with Google'),
+                  Column(
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _working ? null : _connectGoogleDrive,
+                        icon: const Icon(Icons.login),
+                        label: const Text('Continue with Google'),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: _working
+                            ? null
+                            : _connectGoogleServiceAccount,
+                        icon: const Icon(Icons.key_outlined),
+                        label: const Text('Use service account'),
+                      ),
+                    ],
                   )
                 else
                   FilledButton.icon(

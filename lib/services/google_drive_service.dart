@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:googleapis_auth/auth_io.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -13,10 +14,13 @@ class GoogleDriveService {
   GoogleDriveService(this._store) : _client = http.Client();
 
   static const _driveScope = 'https://www.googleapis.com/auth/drive';
+  static const _driveReadOnlyScope =
+      'https://www.googleapis.com/auth/drive.readonly';
   static final _random = Random.secure();
 
   final SecureConfigStore _store;
   final http.Client _client;
+  final Map<String, http.Client> _serviceAccountClients = {};
 
   Future<void> connect(String clientId, {required String clientSecret}) async {
     if (clientId.isEmpty || !clientId.contains('.apps.googleusercontent.com')) {
@@ -140,19 +144,77 @@ class GoogleDriveService {
     }
   }
 
-  Future<List<CloudFile>> list(
-    String folderId, {
-    String? resourceKey,
-  }) async {
+  Future<void> connectServiceAccount(String credentialJson) async {
+    final decoded = jsonDecode(credentialJson);
+    if (decoded is! Map<String, dynamic> ||
+        decoded['type'] != 'service_account') {
+      throw const FormatException(
+        'Select a Google service account JSON key file.',
+      );
+    }
+    final tokenUri = decoded['token_uri'] as String?;
+    if (tokenUri != null && tokenUri != 'https://oauth2.googleapis.com/token') {
+      throw const FormatException(
+        'The service account key must use Google’s OAuth token endpoint.',
+      );
+    }
+    final universeDomain = decoded['universe_domain'] as String?;
+    if (universeDomain != null && universeDomain != 'googleapis.com') {
+      throw const FormatException(
+        'Only Google’s standard service account domain is supported.',
+      );
+    }
+    final credentials = ServiceAccountCredentials.fromJson(decoded);
+    final client = await clientViaServiceAccount(credentials, [
+      _driveReadOnlyScope,
+    ]);
+    try {
+      final response = await client.get(
+        Uri.https('www.googleapis.com', '/drive/v3/about', {
+          'fields': 'user(displayName,emailAddress)',
+        }),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception(_googleError(response.statusCode, response.body));
+      }
+    } finally {
+      client.close();
+    }
+    _serviceAccountClients.remove(credentials.email.toLowerCase())?.close();
+    await _store.writeGoogleSession(
+      GoogleSession(
+        accountId: credentials.email.toLowerCase(),
+        email: credentials.email,
+        displayName: credentials.email,
+        accessToken: '',
+        refreshToken: null,
+        expiresAt: null,
+        serviceAccountJson: jsonEncode(decoded),
+      ),
+    );
+  }
+
+  Future<List<CloudFile>> list(String folderId, {String? resourceKey}) async {
+    final session = await _store.readGoogleSession();
+    if (session == null) {
+      throw StateError('Connect Google Drive before browsing files.');
+    }
     final files = <CloudFile>[];
     String? pageToken;
     do {
       final query = <String, String>{
-        'q': "'$folderId' in parents and trashed = false",
+        'q': session.isServiceAccount && folderId == 'root'
+            ? 'sharedWithMe = true and trashed = false'
+            : "'$folderId' in parents and trashed = false",
         'pageSize': '1000',
-        'fields': 'nextPageToken,files(id,name,mimeType,size,modifiedTime,resourceKey,shortcutDetails(targetId,targetMimeType,targetResourceKey))',
+        'fields':
+            'nextPageToken,files(id,name,mimeType,size,modifiedTime,resourceKey,shortcutDetails(targetId,targetMimeType,targetResourceKey))',
         'orderBy': 'folder,name',
       };
+      if (session.isServiceAccount) {
+        query['supportsAllDrives'] = 'true';
+        query['includeItemsFromAllDrives'] = 'true';
+      }
       final token = pageToken;
       if (token != null) query['pageToken'] = token;
       final response = await _authorizedRequest(
@@ -163,9 +225,7 @@ class GoogleDriveService {
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       for (final item in data['files'] as List<dynamic>? ?? const []) {
         files.add(
-          CloudFile.fromGoogleDriveJson(
-            (item as Map).cast<String, dynamic>(),
-          ),
+          CloudFile.fromGoogleDriveJson((item as Map).cast<String, dynamic>()),
         );
       }
       pageToken = data['nextPageToken'] as String?;
@@ -180,9 +240,7 @@ class GoogleDriveService {
 
   Future<List<int>> download(CloudFile file) async {
     if (file.isShortcut && file.mimeType == null) {
-      throw StateError(
-        'This Google Drive shortcut has no accessible target.',
-      );
+      throw StateError('This Google Drive shortcut has no accessible target.');
     }
     final isGoogleDocument =
         file.mimeType?.startsWith('application/vnd.google-apps.') ?? false;
@@ -251,25 +309,60 @@ class GoogleDriveService {
     String? resourceId,
     String? resourceKey,
   }) async {
-    final session = await _accessToken();
-    final headers = {'authorization': 'Bearer ${session.accessToken}'};
+    final session = await _store.readGoogleSession();
+    if (session == null) {
+      throw StateError('Connect Google Drive before using this provider.');
+    }
+    final headers = <String, String>{};
     if (resourceId != null && resourceKey != null && resourceKey.isNotEmpty) {
       headers['X-Goog-Drive-Resource-Keys'] = '$resourceId/$resourceKey';
     }
-    final response = await _client.get(
-      uri,
-      headers: headers,
-    );
+    final http.Response response;
+    if (session.isServiceAccount) {
+      response = await (await _serviceAccountClient(
+        session,
+      )).get(uri, headers: headers);
+    } else {
+      final activeSession = await _accessToken();
+      headers['authorization'] = 'Bearer ${activeSession.accessToken}';
+      response = await _client.get(uri, headers: headers);
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception(_googleError(response.statusCode, response.body));
     }
     return response;
   }
 
+  Future<http.Client> _serviceAccountClient(GoogleSession session) async {
+    final existing = _serviceAccountClients[session.accountId];
+    if (existing != null) return existing;
+    final serviceAccountJson = session.serviceAccountJson;
+    if (serviceAccountJson == null || serviceAccountJson.isEmpty) {
+      throw StateError('The Google service account key is missing.');
+    }
+    final credentials = ServiceAccountCredentials.fromJson(
+      jsonDecode(serviceAccountJson),
+    );
+    final client = await clientViaServiceAccount(credentials, [
+      _driveReadOnlyScope,
+    ]);
+    _serviceAccountClients[session.accountId] = client;
+    return client;
+  }
+
+  void forgetServiceAccount(String accountId) {
+    _serviceAccountClients.remove(accountId)?.close();
+  }
+
   Future<GoogleSession> _accessToken() async {
     var session = await _store.readGoogleSession();
     if (session == null) {
       throw StateError('Connect Google Drive before using this provider.');
+    }
+    if (session.isServiceAccount) {
+      throw StateError(
+        'Google service accounts have read-only access in CloudShelf.',
+      );
     }
     final expiry = session.expiresAt;
     if (expiry != null &&
@@ -282,7 +375,6 @@ class GoogleDriveService {
         'Your Google session has expired. Connect Google Drive again.',
       );
     }
-
     final config = await _store.readConfig();
     final response = await _client.post(
       Uri.https('oauth2.googleapis.com', '/token'),
@@ -351,5 +443,11 @@ class GoogleDriveService {
     ).join();
   }
 
-  void close() => _client.close();
+  void close() {
+    _client.close();
+    for (final client in _serviceAccountClients.values) {
+      client.close();
+    }
+    _serviceAccountClients.clear();
+  }
 }

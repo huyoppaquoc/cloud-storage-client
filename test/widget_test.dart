@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cloud_storage_client/main.dart';
 import 'package:cloud_storage_client/models/cloud_file.dart';
 import 'package:cloud_storage_client/services/google_drive_service.dart';
@@ -222,6 +224,89 @@ void main() {
       ).toJson()['endpoint'],
       'https://storage.example.com',
     );
+  });
+
+  test('restores a service account without an OAuth access token', () {
+    const serviceAccountJson = '{"type":"service_account"}';
+    final session = GoogleSession.fromJson({
+      'accountId': 'reader@example.iam.gserviceaccount.com',
+      'email': 'reader@example.iam.gserviceaccount.com',
+      'displayName': 'Drive reader',
+      'serviceAccountJson': serviceAccountJson,
+    });
+
+    expect(session.isServiceAccount, isTrue);
+    expect(session.accessToken, isEmpty);
+    expect(
+      GoogleSession.fromJson(session.toJson()).serviceAccountJson,
+      serviceAccountJson,
+    );
+  });
+
+  test('service account sessions cannot upload files', () async {
+    final store = _MemoryConfigStore(
+      accounts: [
+        GoogleSession(
+          accountId: 'reader@example.iam.gserviceaccount.com',
+          email: 'reader@example.iam.gserviceaccount.com',
+          displayName: 'Drive reader',
+          accessToken: '',
+          refreshToken: null,
+          expiresAt: null,
+          serviceAccountJson: '{"type":"service_account"}',
+        ),
+      ],
+    );
+    final drive = GoogleDriveService(store);
+
+    await expectLater(
+      drive.upload(File('unused.txt'), 'root'),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          'Google service accounts have read-only access in CloudShelf.',
+        ),
+      ),
+    );
+    drive.close();
+  });
+
+  test('service account keys only use Google’s OAuth token endpoint', () async {
+    final drive = GoogleDriveService(_MemoryConfigStore());
+
+    await expectLater(
+      drive.connectServiceAccount(
+        '{"type":"service_account","token_uri":"https://example.com/token"}',
+      ),
+      throwsA(isA<FormatException>()),
+    );
+    drive.close();
+  });
+
+  testWidgets('service accounts have read-only Google Drive access', (
+    tester,
+  ) async {
+    final store = _MemoryConfigStore(
+      accounts: [
+        GoogleSession(
+          accountId: 'reader@example.iam.gserviceaccount.com',
+          email: 'reader@example.iam.gserviceaccount.com',
+          displayName: 'Drive reader',
+          accessToken: '',
+          refreshToken: null,
+          expiresAt: null,
+          serviceAccountJson: '{"type":"service_account"}',
+        ),
+      ],
+    );
+    await _pumpHome(tester, store: store);
+
+    await tester.tap(find.text('Google Drive'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Read-only access'), findsOneWidget);
+    expect(find.text('Upload file'), findsNothing);
   });
 
   testWidgets('shows provider setup and switches storage providers', (

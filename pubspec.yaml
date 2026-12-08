@@ -39,6 +39,7 @@ dependencies:
   url_launcher: ^6.3.3
   crypto: ^3.0.8
   xml: ^7.0.1
+  googleapis_auth: ^2.4.0
 
 dev_dependencies:
   flutter_test:

@@ -99,6 +99,7 @@ class GoogleSession {
     required this.accessToken,
     required this.refreshToken,
     required this.expiresAt,
+    this.serviceAccountJson,
   });
 
   final String accountId;
@@ -107,6 +108,9 @@ class GoogleSession {
   final String accessToken;
   final String? refreshToken;
   final DateTime? expiresAt;
+  final String? serviceAccountJson;
+
+  bool get isServiceAccount => serviceAccountJson != null;
 
   String get label => displayName.isNotEmpty
       ? displayName
@@ -121,22 +125,26 @@ class GoogleSession {
     'accessToken': accessToken,
     'refreshToken': refreshToken,
     'expiresAt': expiresAt?.toUtc().toIso8601String(),
+    'serviceAccountJson': serviceAccountJson,
   };
 
   factory GoogleSession.fromJson(Map<String, dynamic> json) {
     final accessToken = json['accessToken'] as String?;
-    if (accessToken == null || accessToken.isEmpty) {
+    final serviceAccountJson = json['serviceAccountJson'] as String?;
+    if ((accessToken == null || accessToken.isEmpty) &&
+        (serviceAccountJson == null || serviceAccountJson.isEmpty)) {
       throw const FormatException('Stored Google account has no access token.');
     }
     return GoogleSession(
       accountId: json['accountId'] as String? ?? 'legacy',
       email: json['email'] as String? ?? '',
       displayName: json['displayName'] as String? ?? 'Google Drive account',
-      accessToken: accessToken,
+      accessToken: accessToken ?? '',
       refreshToken: json['refreshToken'] as String?,
       expiresAt: json['expiresAt'] == null
           ? null
           : DateTime.parse(json['expiresAt'] as String),
+      serviceAccountJson: serviceAccountJson,
     );
   }
 }
@@ -247,9 +255,7 @@ class SecureConfigStore {
 
       final legacyProfile = S3Profile(
         id: 'legacy',
-        name: legacyBucket?.isNotEmpty == true
-            ? legacyBucket!
-            : 'S3 account',
+        name: legacyBucket?.isNotEmpty == true ? legacyBucket! : 'S3 account',
         region: legacyRegion ?? '',
         bucket: legacyBucket ?? '',
         accessKey: legacyAccessKey ?? '',
@@ -275,9 +281,7 @@ class SecureConfigStore {
         )
         .toList();
     _activeS3ProfileId = await _storage.read(key: _activeS3ProfileKey);
-    if (!_s3Profiles.any(
-      (profile) => profile.id == _activeS3ProfileId,
-    )) {
+    if (!_s3Profiles.any((profile) => profile.id == _activeS3ProfileId)) {
       _activeS3ProfileId = _s3Profiles.firstOrNull?.id;
     }
     return s3ProfilesSync;
@@ -293,8 +297,7 @@ class SecureConfigStore {
     if (!config.s3Ready) return config;
 
     final profileId =
-        config.s3AccountId ??
-        's3-${DateTime.now().microsecondsSinceEpoch}';
+        config.s3AccountId ?? 's3-${DateTime.now().microsecondsSinceEpoch}';
     final profile = S3Profile(
       id: profileId,
       name: config.s3AccountName.trim().isEmpty
@@ -343,7 +346,9 @@ class SecureConfigStore {
   Future<void> _persistS3Profiles() async {
     await _storage.write(
       key: _s3ProfilesKey,
-      value: jsonEncode(_s3Profiles.map((profile) => profile.toJson()).toList()),
+      value: jsonEncode(
+        _s3Profiles.map((profile) => profile.toJson()).toList(),
+      ),
     );
     final activeId = _activeS3ProfileId;
     if (activeId == null) {
@@ -392,14 +397,11 @@ class SecureConfigStore {
     final json = jsonDecode(value) as List<dynamic>;
     _googleAccounts = json
         .map(
-          (account) => GoogleSession.fromJson(
-            (account as Map).cast<String, dynamic>(),
-          ),
+          (account) =>
+              GoogleSession.fromJson((account as Map).cast<String, dynamic>()),
         )
         .toList();
-    _activeGoogleAccountId = await _storage.read(
-      key: _activeGoogleAccountKey,
-    );
+    _activeGoogleAccountId = await _storage.read(key: _activeGoogleAccountKey);
     if (!_googleAccounts.any(
       (account) => account.accountId == _activeGoogleAccountId,
     )) {
@@ -422,7 +424,10 @@ class SecureConfigStore {
     final existingIndex = _googleAccounts.indexWhere(
       (account) => account.accountId == session.accountId,
     );
-    final account = session.refreshToken == null && existingIndex >= 0
+    final account =
+        session.refreshToken == null &&
+            existingIndex >= 0 &&
+            !session.isServiceAccount
         ? GoogleSession(
             accountId: session.accountId,
             email: session.email,
@@ -430,6 +435,7 @@ class SecureConfigStore {
             accessToken: session.accessToken,
             refreshToken: _googleAccounts[existingIndex].refreshToken,
             expiresAt: session.expiresAt,
+            serviceAccountJson: session.serviceAccountJson,
           )
         : session;
     if (existingIndex < 0) {
@@ -444,7 +450,11 @@ class SecureConfigStore {
   Future<void> setActiveGoogleAccount(String accountId) async {
     await readGoogleAccounts();
     if (!_googleAccounts.any((account) => account.accountId == accountId)) {
-      throw ArgumentError.value(accountId, 'accountId', 'Unknown Google account');
+      throw ArgumentError.value(
+        accountId,
+        'accountId',
+        'Unknown Google account',
+      );
     }
     _activeGoogleAccountId = accountId;
     await _storage.write(key: _activeGoogleAccountKey, value: accountId);
@@ -453,7 +463,9 @@ class SecureConfigStore {
   Future<void> _persistGoogleAccounts() async {
     await _storage.write(
       key: _googleAccountsKey,
-      value: jsonEncode(_googleAccounts.map((account) => account.toJson()).toList()),
+      value: jsonEncode(
+        _googleAccounts.map((account) => account.toJson()).toList(),
+      ),
     );
     final activeId = _activeGoogleAccountId;
     if (activeId == null) {
