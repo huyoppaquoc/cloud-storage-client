@@ -67,6 +67,12 @@ the header and save a separate named profile. Use the account dropdown to switch
 profiles; removing one only deletes that profile's saved credentials from this
 device. Existing S3 settings are migrated to a profile automatically.
 
+Use **Import** and **Export** in the sidebar to back up or restore provider
+settings. The JSON file contains all S3 profiles and Google OAuth client setup,
+including secrets, but does not contain signed-in Google accounts. Importing
+replaces saved provider settings; only import files you trust and keep exports
+secure.
+
 ## Connect Google Drive
 
 1. In Google Cloud Console, create a project and enable the **Google Drive API**.

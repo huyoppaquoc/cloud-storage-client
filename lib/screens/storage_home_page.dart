@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -190,6 +192,106 @@ class _StorageHomePageState extends State<StorageHomePage> {
       await _loadFiles();
     } catch (error) {
       if (mounted) setState(() => _error = _friendlyError(error));
+    }
+  }
+
+  Future<void> _exportSettings() async {
+    if (_working) return;
+    setState(() {
+      _working = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final settings = await _store.exportSettings();
+      final savedFile = await FilePicker.saveFile(
+        dialogTitle: 'Export CloudShelf settings',
+        fileName: 'cloudshelf-settings.json',
+        mimeType: 'application/json',
+        bytes: Uint8List.fromList(utf8.encode(settings)),
+      );
+      if (!mounted || savedFile == null) return;
+      setState(
+        () => _notice =
+            'Settings exported. The file contains storage credentials; keep it secure.',
+      );
+    } catch (error) {
+      if (mounted) setState(() => _error = _friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _importSettings() async {
+    if (_working) return;
+    PlatformFile? selectedFile;
+    try {
+      selectedFile = await FilePicker.pickFile(
+        dialogTitle: 'Import CloudShelf settings',
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+      );
+    } catch (error) {
+      if (mounted) setState(() => _error = _friendlyError(error));
+      return;
+    }
+    if (!mounted || selectedFile == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Replace provider settings?'),
+        content: const Text(
+          'This replaces all saved S3 profiles and Google Drive setup '
+          'credentials. Connected Google accounts are not imported. '
+          'Only import a settings file you trust.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Replace settings'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+
+    setState(() {
+      _working = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final previousClientId = _config.googleClientId;
+      await _store.importSettings(await selectedFile.xFile.readAsString());
+      final config = await _store.readConfig();
+      if (previousClientId != config.googleClientId) {
+        final accounts = await _store.readGoogleAccounts();
+        for (final account in accounts) {
+          if (!account.isServiceAccount) {
+            await _store.clearGoogleSession(account.accountId);
+          }
+        }
+      }
+      final googleAccounts = await _store.readGoogleAccounts();
+      if (!mounted) return;
+      setState(() {
+        _config = config;
+        _s3Profiles = _store.s3ProfilesSync;
+        _googleAccounts = googleAccounts;
+        _s3Prefix = '';
+        _filter = '';
+      });
+      await _loadFiles();
+      if (mounted) setState(() => _notice = 'Settings imported.');
+    } catch (error) {
+      if (mounted) setState(() => _error = _friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _working = false);
     }
   }
 
@@ -641,7 +743,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
   Widget _buildSidebar(bool isConnected) {
     return Container(
       width: 250,
-      padding: const EdgeInsets.fromLTRB(20, 24, 16, 20),
+      padding: const EdgeInsets.fromLTRB(20, 16, 16, 12),
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(right: BorderSide(color: Color(0xFFE7EAF1))),
@@ -674,7 +776,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
               ),
             ],
           ),
-          const SizedBox(height: 34),
+          const SizedBox(height: 24),
           const StorageSectionLabel('STORAGE'),
           const SizedBox(height: 10),
           StorageProviderTile(
@@ -748,7 +850,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           OutlinedButton.icon(
             onPressed: _working
                 ? null
@@ -758,7 +860,27 @@ class _StorageHomePageState extends State<StorageHomePage> {
             icon: const Icon(Icons.settings_outlined, size: 18),
             label: const Text('Provider settings'),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _working ? null : _importSettings,
+                  icon: const Icon(Icons.file_upload_outlined, size: 18),
+                  label: const Text('Import'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _working ? null : _exportSettings,
+                  icon: const Icon(Icons.file_download_outlined, size: 18),
+                  label: const Text('Export'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
           OutlinedButton.icon(
             onPressed: _showHelp,
             icon: const Icon(Icons.help_outline, size: 18),

@@ -91,6 +91,100 @@ class S3Profile {
   );
 }
 
+class StorageSettingsBackup {
+  const StorageSettingsBackup({
+    required this.s3Profiles,
+    required this.activeS3ProfileId,
+    required this.googleClientId,
+    required this.googleClientSecret,
+  });
+
+  static const _version = 1;
+
+  final List<S3Profile> s3Profiles;
+  final String? activeS3ProfileId;
+  final String googleClientId;
+  final String googleClientSecret;
+
+  String toJsonString() => const JsonEncoder.withIndent('  ').convert({
+    'version': _version,
+    's3Profiles': s3Profiles.map((profile) => profile.toJson()).toList(),
+    'activeS3ProfileId': activeS3ProfileId,
+    'googleClientId': googleClientId,
+    'googleClientSecret': googleClientSecret,
+  });
+
+  factory StorageSettingsBackup.fromJsonString(String value) {
+    final decoded = jsonDecode(value);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Settings file must contain a JSON object.');
+    }
+    if (decoded['version'] != _version) {
+      throw const FormatException('Unsupported settings file version.');
+    }
+
+    final rawProfiles = decoded['s3Profiles'];
+    if (rawProfiles is! List) {
+      throw const FormatException('Settings file has no S3 profile list.');
+    }
+    final profiles = <S3Profile>[];
+    final profileIds = <String>{};
+    for (final rawProfile in rawProfiles) {
+      if (rawProfile is! Map) {
+        throw const FormatException('S3 profiles must be JSON objects.');
+      }
+      final profile = rawProfile.cast<String, dynamic>();
+      String requiredString(String key) {
+        final field = profile[key];
+        if (field is! String || field.isEmpty) {
+          throw FormatException('S3 profile has an invalid "$key" field.');
+        }
+        return field;
+      }
+
+      final id = requiredString('id');
+      if (!profileIds.add(id)) {
+        throw const FormatException('Settings file contains duplicate S3 IDs.');
+      }
+      final sessionToken = profile['sessionToken'];
+      final endpoint = profile['endpoint'];
+      if ((sessionToken != null && sessionToken is! String) ||
+          (endpoint != null && endpoint is! String)) {
+        throw const FormatException('S3 profile contains an invalid field.');
+      }
+      profiles.add(
+        S3Profile(
+          id: id,
+          name: requiredString('name'),
+          region: requiredString('region'),
+          bucket: requiredString('bucket'),
+          accessKey: requiredString('accessKey'),
+          secretKey: requiredString('secretKey'),
+          sessionToken: sessionToken as String? ?? '',
+          endpoint: endpoint as String? ?? '',
+        ),
+      );
+    }
+
+    final activeId = decoded['activeS3ProfileId'];
+    if (activeId != null &&
+        (activeId is! String || !profileIds.contains(activeId))) {
+      throw const FormatException('Settings file has an invalid active S3 ID.');
+    }
+    final googleClientId = decoded['googleClientId'];
+    final googleClientSecret = decoded['googleClientSecret'];
+    if (googleClientId is! String || googleClientSecret is! String) {
+      throw const FormatException('Settings file has invalid Google settings.');
+    }
+    return StorageSettingsBackup(
+      s3Profiles: List.unmodifiable(profiles),
+      activeS3ProfileId: activeId as String?,
+      googleClientId: googleClientId,
+      googleClientSecret: googleClientSecret,
+    );
+  }
+}
+
 class GoogleSession {
   const GoogleSession({
     required this.accountId,
@@ -229,6 +323,29 @@ class SecureConfigStore {
       s3AccountId: profile?.id,
       s3AccountName: profile?.name ?? '',
     );
+  }
+
+  Future<String> exportSettings() async {
+    await readS3Profiles();
+    return StorageSettingsBackup(
+      s3Profiles: s3ProfilesSync,
+      activeS3ProfileId: activeS3ProfileIdSync,
+      googleClientId: await _storage.read(key: _googleClientIdKey) ?? '',
+      googleClientSecret:
+          await _storage.read(key: _googleClientSecretKey) ?? '',
+    ).toJsonString();
+  }
+
+  Future<void> importSettings(String value) async {
+    final backup = StorageSettingsBackup.fromJsonString(value);
+    _s3Profiles = List.of(backup.s3Profiles);
+    _activeS3ProfileId = backup.activeS3ProfileId;
+    await _storage.write(key: _googleClientIdKey, value: backup.googleClientId);
+    await _storage.write(
+      key: _googleClientSecretKey,
+      value: backup.googleClientSecret,
+    );
+    await _persistS3Profiles();
   }
 
   Future<List<S3Profile>> readS3Profiles() async {

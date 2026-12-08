@@ -226,6 +226,60 @@ void main() {
     );
   });
 
+  test('settings backups round-trip storage settings', () {
+    final backup = StorageSettingsBackup(
+      s3Profiles: [
+        S3Profile(
+          id: 'production',
+          name: 'Production',
+          region: 'us-east-1',
+          bucket: 'production-bucket',
+          accessKey: 'access-key',
+          secretKey: 'secret-key',
+          sessionToken: 'session-token',
+          endpoint: 'https://storage.example.com',
+        ),
+        _s3Profile('development', 'Development'),
+      ],
+      activeS3ProfileId: 'development',
+      googleClientId: 'client-id',
+      googleClientSecret: 'client-secret',
+    );
+
+    final restored = StorageSettingsBackup.fromJsonString(
+      backup.toJsonString(),
+    );
+
+    expect(restored.s3Profiles, hasLength(2));
+    expect(restored.s3Profiles.first.endpoint, 'https://storage.example.com');
+    expect(restored.s3Profiles.first.sessionToken, 'session-token');
+    expect(restored.activeS3ProfileId, 'development');
+    expect(restored.googleClientId, 'client-id');
+    expect(restored.googleClientSecret, 'client-secret');
+  });
+
+  test('settings backups reject unsupported versions and duplicate IDs', () {
+    expect(
+      () => StorageSettingsBackup.fromJsonString('{"version":2}'),
+      throwsFormatException,
+    );
+    expect(
+      () => StorageSettingsBackup.fromJsonString('''
+        {
+          "version": 1,
+          "s3Profiles": [
+            {"id":"same","name":"One","region":"r","bucket":"b","accessKey":"a","secretKey":"s"},
+            {"id":"same","name":"Two","region":"r","bucket":"b","accessKey":"a","secretKey":"s"}
+          ],
+          "activeS3ProfileId": "same",
+          "googleClientId": "",
+          "googleClientSecret": ""
+        }
+      '''),
+      throwsFormatException,
+    );
+  });
+
   test('restores a service account without an OAuth access token', () {
     const serviceAccountJson = '{"type":"service_account"}';
     final session = GoogleSession.fromJson({
