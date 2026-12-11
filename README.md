@@ -93,6 +93,19 @@ Workspace documents and spreadsheets download as PDF files. Drive shortcuts
 resolve to their target files or folders, including targets that require a
 resource key.
 
+## Serve a file over HTTP
+
+Choose **Serve over HTTP** beside a file to start a temporary local proxy. It
+binds to `0.0.0.0` on an available port and supports HTTP byte-range requests
+for media players and other clients. Copy the displayed URL; when connecting
+from another device, replace `0.0.0.0` with this computer's network address.
+Stop serving in the dialog or serve another file to replace the current proxy.
+The proxy stops when the app closes.
+
+The endpoint has no authentication. Anyone who can reach the computer and port
+can access the file while it is being served, so only use it on a trusted
+network.
+
 ## Credential storage
 
 AWS credentials and Google session tokens are stored using the platform's

@@ -239,6 +239,35 @@ class GoogleDriveService {
   }
 
   Future<List<int>> download(CloudFile file) async {
+    final response = await _downloadResponse(file);
+    return response.bodyBytes;
+  }
+
+  Future<List<int>> downloadRange(
+    CloudFile file, {
+    required int start,
+    required int end,
+  }) async {
+    final response = await _downloadResponse(file, range: 'bytes=$start-$end');
+    if (response.statusCode == HttpStatus.partialContent) {
+      return response.bodyBytes;
+    }
+    if (response.statusCode == HttpStatus.ok) {
+      final bytes = response.bodyBytes;
+      if (start >= bytes.length) {
+        throw const FormatException(
+          'Google Drive returned a file shorter than its listed size.',
+        );
+      }
+      return bytes.sublist(start, min(end + 1, bytes.length));
+    }
+    throw Exception(_googleError(response.statusCode, response.body));
+  }
+
+  Future<http.Response> _downloadResponse(
+    CloudFile file, {
+    String? range,
+  }) async {
     if (file.isShortcut && file.mimeType == null) {
       throw StateError('This Google Drive shortcut has no accessible target.');
     }
@@ -255,8 +284,9 @@ class GoogleDriveService {
       uri,
       resourceId: file.id,
       resourceKey: file.resourceKey,
+      additionalHeaders: range == null ? null : {'range': range},
     );
-    return response.bodyBytes;
+    return response;
   }
 
   Future<void> upload(
@@ -308,12 +338,13 @@ class GoogleDriveService {
     Uri uri, {
     String? resourceId,
     String? resourceKey,
+    Map<String, String>? additionalHeaders,
   }) async {
     final session = await _store.readGoogleSession();
     if (session == null) {
       throw StateError('Connect Google Drive before using this provider.');
     }
-    final headers = <String, String>{};
+    final headers = <String, String>{...?additionalHeaders};
     if (resourceId != null && resourceKey != null && resourceKey.isNotEmpty) {
       headers['X-Goog-Drive-Resource-Keys'] = '$resourceId/$resourceKey';
     }

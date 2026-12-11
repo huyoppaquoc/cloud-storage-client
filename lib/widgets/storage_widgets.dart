@@ -120,12 +120,14 @@ class StorageFileRow extends StatelessWidget {
     required this.file,
     required this.onOpen,
     required this.onDownload,
+    required this.onProxy,
     super.key,
   });
 
   final CloudFile file;
   final VoidCallback? onOpen;
   final VoidCallback? onDownload;
+  final VoidCallback? onProxy;
 
   @override
   Widget build(BuildContext context) {
@@ -190,7 +192,7 @@ class StorageFileRow extends StatelessWidget {
                 ),
               ),
               SizedBox(
-                width: 94,
+                width: 132,
                 child: Align(
                   alignment: Alignment.centerRight,
                   child: file.isFolder
@@ -199,11 +201,25 @@ class StorageFileRow extends StatelessWidget {
                           size: 20,
                           color: Colors.blueGrey.shade400,
                         )
-                      : IconButton(
-                          tooltip: 'Download ${file.name}',
-                          onPressed: onDownload,
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.download_outlined, size: 19),
+                      : Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            IconButton(
+                              tooltip: 'Serve ${file.name} over HTTP',
+                              onPressed: onProxy,
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.link, size: 19),
+                            ),
+                            IconButton(
+                              tooltip: 'Download ${file.name}',
+                              onPressed: onDownload,
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(
+                                Icons.download_outlined,
+                                size: 19,
+                              ),
+                            ),
+                          ],
                         ),
                 ),
               ),

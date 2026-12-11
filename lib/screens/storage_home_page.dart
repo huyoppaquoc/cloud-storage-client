@@ -1,13 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../dialogs/help_dialog.dart';
 import '../dialogs/settings_dialog.dart';
 import '../models/cloud_file.dart';
+import '../services/file_proxy_server.dart';
 import '../services/google_drive_service.dart';
 import '../services/secure_config_store.dart';
 import '../services/s3_service.dart';
@@ -43,6 +45,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
   bool _ready = false;
   bool _loading = false;
   bool _working = false;
+  FileProxyServer? _fileProxyServer;
   int _loadGeneration = 0;
   String? _error;
   String? _notice;
@@ -96,6 +99,8 @@ class _StorageHomePageState extends State<StorageHomePage> {
   @override
   void dispose() {
     _drive.close();
+    final proxy = _fileProxyServer;
+    if (proxy != null) unawaited(proxy.close());
     super.dispose();
   }
 
@@ -609,6 +614,117 @@ class _StorageHomePageState extends State<StorageHomePage> {
     } finally {
       if (mounted) setState(() => _working = false);
     }
+  }
+
+  Future<void> _serveFile(CloudFile file) async {
+    if (_working) return;
+    final provider = _provider;
+    final config = _config;
+    final s3Service = provider == CloudProvider.s3
+        ? _s3ServiceBuilder(config)
+        : null;
+    setState(() {
+      _working = true;
+      _error = null;
+      _notice = 'Starting HTTP proxy for ${file.name}…';
+    });
+
+    try {
+      Future<List<int>> readFile({int? start, int? end}) {
+        if (start == null || end == null) {
+          return provider == CloudProvider.s3
+              ? s3Service!.download(file.id)
+              : _drive.download(file);
+        }
+        return provider == CloudProvider.s3
+            ? s3Service!.downloadRange(file.id, start: start, end: end)
+            : _drive.downloadRange(file, start: start, end: end);
+      }
+
+      final proxy = await FileProxyServer.start(
+        fileName: file.downloadName,
+        size: file.size,
+        contentType:
+            file.mimeType?.startsWith('application/vnd.google-apps.') == true
+            ? 'application/pdf'
+            : file.mimeType ?? 'application/octet-stream',
+        read: readFile,
+      );
+      if (!mounted) {
+        await proxy.close();
+        return;
+      }
+      final previousProxy = _fileProxyServer;
+      setState(() {
+        _fileProxyServer = proxy;
+        _working = false;
+        _notice = 'Serving ${file.name} at ${proxy.uri}';
+      });
+      if (previousProxy != null) await previousProxy.close();
+      await _showProxyDialog(proxy, file.name);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _working = false;
+          _error = _friendlyError(error);
+        });
+      }
+    }
+  }
+
+  Future<void> _showProxyDialog(FileProxyServer proxy, String fileName) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('File proxy is running'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Serving $fileName with HTTP byte-range support.'),
+            const SizedBox(height: 12),
+            SelectableText(proxy.uri.toString()),
+            const SizedBox(height: 12),
+            const Text(
+              'Anyone who can reach this computer and port can access this file '
+              'while the proxy is running. For another device, replace '
+              '0.0.0.0 with this computer’s network address.',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(
+                ClipboardData(text: proxy.uri.toString()),
+              );
+              if (!dialogContext.mounted) return;
+              ScaffoldMessenger.of(dialogContext).showSnackBar(
+                const SnackBar(content: Text('Proxy URL copied.')),
+              );
+            },
+            child: const Text('Copy URL'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.of(dialogContext).pop();
+              await _stopFileProxy(proxy);
+            },
+            child: const Text('Stop serving'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _stopFileProxy(FileProxyServer proxy) async {
+    if (mounted && identical(_fileProxyServer, proxy)) {
+      setState(() {
+        _fileProxyServer = null;
+        _notice = 'HTTP proxy stopped.';
+      });
+    }
+    await proxy.close();
   }
 
   void _openFolder(CloudFile folder) {
@@ -1294,7 +1410,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
                 const Expanded(flex: 5, child: StorageColumnLabel('NAME')),
                 const Expanded(flex: 2, child: StorageColumnLabel('SIZE')),
                 const Expanded(flex: 3, child: StorageColumnLabel('MODIFIED')),
-                const SizedBox(width: 94),
+                const SizedBox(width: 132),
               ],
             ),
           ),
@@ -1314,6 +1430,9 @@ class _StorageHomePageState extends State<StorageHomePage> {
                   onDownload: file.isFolder || _working
                       ? null
                       : () => _download(file),
+                  onProxy: file.isFolder || _working
+                      ? null
+                      : () => _serveFile(file),
                 );
               },
             ),

@@ -103,6 +103,34 @@ class S3Service {
     return List<int>.from(await response.bodyBytes);
   }
 
+  Future<List<int>> downloadRange(
+    String key, {
+    required int start,
+    required int end,
+  }) async {
+    final uri = _requestUri(key);
+    final response = await _send(
+      AWSHttpRequest.get(
+        uri,
+        headers: {'host': _host, 'range': 'bytes=$start-$end'},
+      ),
+    );
+    final bytes = List<int>.from(await response.bodyBytes);
+    if (response.statusCode == HttpStatus.partialContent) return bytes;
+    if (response.statusCode == HttpStatus.ok) {
+      if (start >= bytes.length) {
+        throw const FormatException(
+          'S3 returned an object shorter than its listed size.',
+        );
+      }
+      return bytes.sublist(
+        start,
+        end + 1 > bytes.length ? bytes.length : end + 1,
+      );
+    }
+    throw StateError('S3 returned an unexpected status for a range request.');
+  }
+
   Future<void> upload(File file, String prefix) async {
     final key = '$prefix${file.uri.pathSegments.last}';
     final uri = _requestUri(key);
