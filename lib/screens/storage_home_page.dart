@@ -885,7 +885,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
 
   Widget _buildSidebar(bool isConnected) {
     return Container(
-      width: 250,
+      width: 270,
       padding: const EdgeInsets.fromLTRB(20, 16, 16, 12),
       decoration: const BoxDecoration(
         color: Colors.white,
@@ -1010,7 +1010,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
                 child: OutlinedButton.icon(
                   onPressed: _working ? null : _importSettings,
                   icon: const Icon(Icons.file_upload_outlined, size: 18),
-                  label: const Text('Import'),
+                  label: const Text('Import', maxLines: 1, softWrap: false),
                 ),
               ),
               const SizedBox(width: 8),
@@ -1018,7 +1018,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
                 child: OutlinedButton.icon(
                   onPressed: _working ? null : _exportSettings,
                   icon: const Icon(Icons.file_download_outlined, size: 18),
-                  label: const Text('Export'),
+                  label: const Text('Export', maxLines: 1, softWrap: false),
                 ),
               ),
             ],
