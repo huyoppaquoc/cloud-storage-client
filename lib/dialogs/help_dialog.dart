@@ -122,6 +122,51 @@ class HelpDialog extends StatelessWidget {
                   ],
                 ),
                 SizedBox(height: 16),
+                _HelpSection(
+                  title: 'Serve a file over HTTP',
+                  icon: Icons.link_rounded,
+                  children: [
+                    _HelpStep(
+                      number: '1',
+                      text:
+                          'Choose the link icon beside a file to start a temporary '
+                          'local HTTP proxy. The proxy supports byte-range requests, '
+                          'so media players and other range-aware clients can seek '
+                          'without downloading the entire file first.',
+                    ),
+                    _HelpStep(
+                      number: '2',
+                      text:
+                          'Copy the displayed URL and open it in another app or '
+                          'device. The proxy listens on 0.0.0.0 and an available '
+                          'port; on another device, replace 0.0.0.0 with this '
+                          'computer\'s network address.',
+                    ),
+                    _HelpStep(
+                      number: '3',
+                      text:
+                          'If the file size is unknown, the app will ask before '
+                          'serving. If you continue, the proxy downloads the entire '
+                          'file into memory on its first request and keeps it cached '
+                          'until it stops.',
+                    ),
+                    _HelpStep(
+                      number: '4',
+                      text:
+                          'Stop serving in the proxy dialog or serve another file '
+                          'to replace the current proxy. The proxy also stops when '
+                          'the app closes.',
+                    ),
+                    _HelpStep(
+                      number: '5',
+                      text:
+                          'The proxy has no authentication. Anyone who can reach '
+                          'this computer and port can access the file, so use it '
+                          'only on a trusted network.',
+                    ),
+                  ],
+                ),
+                SizedBox(height: 16),
                 Text(
                   'AWS credentials and Google sign-in sessions are stored in '
                   'secure storage on this device. Service account JSON keys are '
