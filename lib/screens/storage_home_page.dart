@@ -57,15 +57,6 @@ class _StorageHomePageState extends State<StorageHomePage> {
   String? get _driveFolderResourceKey =>
       _driveFolders.isEmpty ? null : _driveFolders.last.resourceKey;
 
-  String get _location {
-    if (_provider == CloudProvider.s3) {
-      return _s3Prefix.isEmpty ? '/' : '/$_s3Prefix';
-    }
-    return _driveFolders.isEmpty
-        ? 'My Drive'
-        : _driveFolders.map((folder) => folder.name).join(' / ');
-  }
-
   @override
   void initState() {
     super.initState();
@@ -754,6 +745,74 @@ class _StorageHomePageState extends State<StorageHomePage> {
     await proxy.close();
   }
 
+  Widget _buildLocationBreadcrumb() {
+    final links = <Widget>[];
+
+    if (_provider == CloudProvider.s3) {
+      links.add(_buildBreadcrumbLink('/', () => _navigateS3Prefix('')));
+      final normalizedPrefix = _s3Prefix.replaceAll(RegExp(r'^/+|/+$'), '');
+      if (normalizedPrefix.isNotEmpty) {
+        final segments = normalizedPrefix.split('/');
+        var prefix = '';
+        for (final segment in segments) {
+          if (segment.isEmpty) continue;
+          prefix += '$segment/';
+          final targetPrefix = prefix;
+          links.add(_buildBreadcrumbSeparator());
+          links.add(
+            _buildBreadcrumbLink(
+              segment,
+              () => _navigateS3Prefix(targetPrefix),
+            ),
+          );
+        }
+      }
+    } else {
+      links.add(
+        _buildBreadcrumbLink('My Drive', () => _navigateDriveFolder(-1)),
+      );
+      for (var index = 0; index < _driveFolders.length; index++) {
+        final folder = _driveFolders[index];
+        links.add(_buildBreadcrumbSeparator());
+        links.add(
+          _buildBreadcrumbLink(folder.name, () => _navigateDriveFolder(index)),
+        );
+      }
+    }
+
+    return SizedBox(
+      height: 18,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(mainAxisSize: MainAxisSize.min, children: links),
+      ),
+    );
+  }
+
+  Widget _buildBreadcrumbSeparator() {
+    return const Padding(
+      padding: EdgeInsets.symmetric(horizontal: 4),
+      child: Text(
+        '/',
+        style: TextStyle(color: Color(0xFF90A4AE), fontSize: 12),
+      ),
+    );
+  }
+
+  Widget _buildBreadcrumbLink(String label, VoidCallback onPressed) {
+    return TextButton(
+      onPressed: _working ? null : onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: const Color(0xFF3157D5),
+        padding: EdgeInsets.zero,
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+      ),
+      child: Text(label),
+    );
+  }
+
   void _openFolder(CloudFile folder) {
     setState(() {
       if (_provider == CloudProvider.s3) {
@@ -782,6 +841,24 @@ class _StorageHomePageState extends State<StorageHomePage> {
         }
       } else if (_driveFolders.isNotEmpty) {
         _driveFolders.removeLast();
+      }
+    });
+    _loadFiles();
+  }
+
+  void _navigateS3Prefix(String prefix) {
+    if (_working || prefix == _s3Prefix) return;
+    setState(() => _s3Prefix = prefix);
+    _loadFiles();
+  }
+
+  void _navigateDriveFolder(int folderIndex) {
+    if (_working) return;
+    setState(() {
+      if (folderIndex < 0) {
+        _driveFolders.clear();
+      } else {
+        _driveFolders.removeRange(folderIndex + 1, _driveFolders.length);
       }
     });
     _loadFiles();
@@ -1067,15 +1144,18 @@ class _StorageHomePageState extends State<StorageHomePage> {
                   ),
                 ),
                 const SizedBox(height: 3),
-                Text(
-                  isConnected ? _location : 'Cloud storage workspace',
-                  style: TextStyle(
-                    color: Colors.blueGrey.shade600,
-                    fontSize: 12,
+                if (isConnected)
+                  _buildLocationBreadcrumb()
+                else
+                  Text(
+                    'Cloud storage workspace',
+                    style: TextStyle(
+                      color: Colors.blueGrey.shade600,
+                      fontSize: 12,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
               ],
             ),
           ),
