@@ -442,6 +442,67 @@ void main() {
     expect(find.text('File proxy is running'), findsNothing);
   });
 
+  testWidgets('selects multiple MP4 files for a playlist', (tester) async {
+    final store = _MemoryConfigStore(
+      accounts: [_account('reader@example.com', 'Reader')],
+      s3Profiles: [_s3Profile('test', 'Test')],
+    );
+    await _pumpHome(
+      tester,
+      store: store,
+      drive: _MemoryGoogleDriveService(
+        store,
+        files: const [
+          CloudFile(
+            id: 'movie',
+            name: 'Movie.mp4',
+            isFolder: false,
+            size: 4,
+            mimeType: 'video/mp4',
+          ),
+          CloudFile(
+            id: 'song',
+            name: 'Song.mp3',
+            isFolder: false,
+            size: 4,
+            mimeType: 'audio/mpeg',
+          ),
+          CloudFile(
+            id: 'second-movie',
+            name: 'Second.mp4',
+            isFolder: false,
+            size: 5,
+            mimeType: 'video/mp4',
+          ),
+        ],
+      ),
+    );
+
+    await tester.tap(find.text('Google Drive'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Select Movie.mp4 for playlist'), findsOneWidget);
+    expect(find.byTooltip('Select Second.mp4 for playlist'), findsOneWidget);
+    expect(find.byTooltip('Select Song.mp3 for playlist'), findsNothing);
+
+    await tester.tap(find.byTooltip('Select Movie.mp4 for playlist'));
+    await tester.tap(find.byTooltip('Select Second.mp4 for playlist'));
+    await tester.pumpAndSettle();
+    expect(find.text('Create playlist (2)'), findsOneWidget);
+
+    await tester.tap(find.text('Create playlist (2)'));
+    await tester.pumpAndSettle();
+    expect(find.text('M3U8 playlist is running'), findsOneWidget);
+    expect(find.textContaining('2 MP4 files'), findsOneWidget);
+    expect(
+      tester.widget<SelectableText>(find.byType(SelectableText)).data,
+      contains('Movie.m3u8'),
+    );
+
+    await tester.tap(find.text('Stop serving'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('shows provider setup and switches storage providers', (
     tester,
   ) async {

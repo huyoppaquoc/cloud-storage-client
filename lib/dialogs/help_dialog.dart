@@ -160,9 +160,17 @@ class HelpDialog extends StatelessWidget {
                     _HelpStep(
                       number: '5',
                       text:
+                          'Select one or more MP4 files with the playlist icon, '
+                          'then choose Create playlist to serve an M3U8 playlist '
+                          'with links to those files. This does not convert the '
+                          'videos to HLS segments.',
+                    ),
+                    _HelpStep(
+                      number: '6',
+                      text:
                           'The proxy has no authentication. Anyone who can reach '
-                          'this computer and port can access the file, so use it '
-                          'only on a trusted network.',
+                          'this computer and port can access the served files, '
+                          'so use it only on a trusted network.',
                     ),
                   ],
                 ),

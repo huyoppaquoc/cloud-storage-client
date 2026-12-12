@@ -40,6 +40,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
   List<GoogleSession> _googleAccounts = [];
   CloudProvider _provider = CloudProvider.s3;
   List<CloudFile> _files = [];
+  final Set<String> _playlistSelection = {};
   String _s3Prefix = '';
   final List<_DriveFolder> _driveFolders = [];
   bool _ready = false;
@@ -106,6 +107,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
     if (provider == CloudProvider.s3 && !config.s3Ready) {
       setState(() {
         _files = [];
+        _playlistSelection.clear();
         _error = null;
         _loading = false;
       });
@@ -113,6 +115,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
     }
 
     setState(() {
+      _playlistSelection.clear();
       _loading = true;
       _error = null;
       _notice = null;
@@ -607,17 +610,43 @@ class _StorageHomePageState extends State<StorageHomePage> {
     }
   }
 
-  Future<void> _serveFile(CloudFile file) async {
-    if (_working) return;
-    if (file.size == null) {
-      final downloadName = file.downloadName;
+  Future<void> _serveFile(CloudFile file) =>
+      _serveFiles([file], asPlaylist: false);
+
+  Future<void> _serveSelectedPlaylist() {
+    final selectedFiles = _files
+        .where(
+          (file) =>
+              _playlistSelection.contains(file.id) &&
+              !file.isFolder &&
+              _isMp4(file),
+        )
+        .toList();
+    return _serveFiles(selectedFiles, asPlaylist: true);
+  }
+
+  Future<void> _serveFiles(
+    List<CloudFile> files, {
+    required bool asPlaylist,
+  }) async {
+    if (_working || files.isEmpty) return;
+    final unknownSizeFiles = files.where((file) => file.size == null).toList();
+    if (unknownSizeFiles.isNotEmpty) {
+      final downloadNames = unknownSizeFiles
+          .map((file) => '"${file.downloadName}"')
+          .join(', ');
       final shouldContinue = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('File size is unknown'),
+          title: Text(
+            unknownSizeFiles.length == 1
+                ? 'File size is unknown'
+                : 'Some file sizes are unknown',
+          ),
           content: Text(
             'To support byte-range requests, the proxy must download the '
-            'entire "$downloadName" file into memory on its first request '
+            'entire $downloadNames file${unknownSizeFiles.length == 1 ? '' : 's'} '
+            'into memory on its first request '
             'and keep it cached '
             'until the proxy stops. Continue?',
           ),
@@ -638,25 +667,34 @@ class _StorageHomePageState extends State<StorageHomePage> {
 
     final provider = _provider;
     final config = _config;
+    final file = files.first;
     final s3Service = provider == CloudProvider.s3
         ? _s3ServiceBuilder(config)
         : null;
     setState(() {
       _working = true;
       _error = null;
-      _notice = 'Starting HTTP proxy for ${file.name}…';
+      _notice = asPlaylist
+          ? 'Building M3U8 playlist for ${files.length} file${files.length == 1 ? '' : 's'}…'
+          : 'Starting HTTP proxy for ${file.name}…';
     });
 
     try {
-      Future<List<int>> readFile({int? start, int? end}) {
-        if (start == null || end == null) {
+      ProxyFileReader fileReader(CloudFile selectedFile) {
+        return ({int? start, int? end}) {
+          if (start == null || end == null) {
+            return provider == CloudProvider.s3
+                ? s3Service!.download(selectedFile.id)
+                : _drive.download(selectedFile);
+          }
           return provider == CloudProvider.s3
-              ? s3Service!.download(file.id)
-              : _drive.download(file);
-        }
-        return provider == CloudProvider.s3
-            ? s3Service!.downloadRange(file.id, start: start, end: end)
-            : _drive.downloadRange(file, start: start, end: end);
+              ? s3Service!.downloadRange(
+                  selectedFile.id,
+                  start: start,
+                  end: end,
+                )
+              : _drive.downloadRange(selectedFile, start: start, end: end);
+        };
       }
 
       final proxy = await FileProxyServer.start(
@@ -666,7 +704,25 @@ class _StorageHomePageState extends State<StorageHomePage> {
             file.mimeType?.startsWith('application/vnd.google-apps.') == true
             ? 'application/pdf'
             : file.mimeType ?? 'application/octet-stream',
-        read: readFile,
+        read: fileReader(file),
+        playlistName: asPlaylist ? _playlistName(file.name) : null,
+        playlistEntries: asPlaylist
+            ? [
+                for (final selectedFile in files)
+                  ProxyPlaylistEntry(
+                    fileName: selectedFile.downloadName,
+                    size: selectedFile.size,
+                    contentType:
+                        selectedFile.mimeType?.startsWith(
+                              'application/vnd.google-apps.',
+                            ) ==
+                            true
+                        ? 'application/pdf'
+                        : selectedFile.mimeType ?? 'application/octet-stream',
+                    read: fileReader(selectedFile),
+                  ),
+              ]
+            : null,
       );
       if (!mounted) {
         await proxy.close();
@@ -676,10 +732,17 @@ class _StorageHomePageState extends State<StorageHomePage> {
       setState(() {
         _fileProxyServer = proxy;
         _working = false;
-        _notice = 'Serving ${file.name} at ${proxy.uri}';
+        _notice = asPlaylist
+            ? 'Serving playlist for ${files.length} file${files.length == 1 ? '' : 's'} at ${proxy.playlistUri}'
+            : 'Serving ${file.name} at ${proxy.uri}';
       });
       if (previousProxy != null) await previousProxy.close();
-      await _showProxyDialog(proxy, file.name);
+      await _showProxyDialog(
+        proxy,
+        files.map((selectedFile) => selectedFile.name).join(', '),
+        asPlaylist: asPlaylist,
+        playlistFileCount: files.length,
+      );
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -690,18 +753,34 @@ class _StorageHomePageState extends State<StorageHomePage> {
     }
   }
 
-  Future<void> _showProxyDialog(FileProxyServer proxy, String fileName) {
+  Future<void> _showProxyDialog(
+    FileProxyServer proxy,
+    String fileName, {
+    bool asPlaylist = false,
+    int playlistFileCount = 1,
+  }) {
+    final proxyUri = proxy.playlistUri ?? proxy.uri;
+    final playlistCountText =
+        '$playlistFileCount MP4 file${playlistFileCount == 1 ? '' : 's'}';
     return showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('File proxy is running'),
+        title: Text(
+          asPlaylist ? 'M3U8 playlist is running' : 'File proxy is running',
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Serving $fileName with HTTP byte-range support.'),
+            Text(
+              asPlaylist
+                  ? 'Serving an M3U8 playlist for $playlistCountText. The '
+                        'playlist references the selected MP4 files; it does '
+                        'not convert them to HLS segments.'
+                  : 'Serving $fileName with HTTP byte-range support.',
+            ),
             const SizedBox(height: 12),
-            SelectableText(proxy.uri.toString()),
+            SelectableText(proxyUri.toString()),
             const SizedBox(height: 12),
             const Text(
               'Anyone who can reach this computer and port can access this file '
@@ -713,9 +792,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
         actions: [
           TextButton(
             onPressed: () async {
-              await Clipboard.setData(
-                ClipboardData(text: proxy.uri.toString()),
-              );
+              await Clipboard.setData(ClipboardData(text: proxyUri.toString()));
               if (!dialogContext.mounted) return;
               ScaffoldMessenger.of(dialogContext).showSnackBar(
                 const SnackBar(content: Text('Proxy URL copied.')),
@@ -883,6 +960,26 @@ class _StorageHomePageState extends State<StorageHomePage> {
   String _safeFileName(String name) {
     final sanitized = name.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_');
     return sanitized.isEmpty ? 'download' : sanitized;
+  }
+
+  String _playlistName(String fileName) {
+    final extensionStart = fileName.lastIndexOf('.');
+    final stem = extensionStart > 0
+        ? fileName.substring(0, extensionStart)
+        : fileName;
+    return '${stem.isEmpty ? 'playlist' : stem}.m3u8';
+  }
+
+  bool _isMp4(CloudFile file) =>
+      file.name.toLowerCase().endsWith('.mp4') ||
+      file.mimeType?.toLowerCase() == 'video/mp4';
+
+  void _togglePlaylistSelection(CloudFile file) {
+    setState(() {
+      if (!_playlistSelection.add(file.id)) {
+        _playlistSelection.remove(file.id);
+      }
+    });
   }
 
   Future<File> _newDownloadFile(String directory, String name) async {
@@ -1338,6 +1435,12 @@ class _StorageHomePageState extends State<StorageHomePage> {
             icon: const Icon(Icons.login, size: 18),
             label: const Text('Connect Google'),
           )
+        else if (_playlistSelection.isNotEmpty)
+          FilledButton.icon(
+            onPressed: _working ? null : _serveSelectedPlaylist,
+            icon: const Icon(Icons.playlist_play_outlined, size: 18),
+            label: Text('Create playlist (${_playlistSelection.length})'),
+          )
         else if (isReadOnly)
           OutlinedButton.icon(
             onPressed: null,
@@ -1531,7 +1634,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
                 const Expanded(flex: 5, child: StorageColumnLabel('NAME')),
                 const Expanded(flex: 2, child: StorageColumnLabel('SIZE')),
                 const Expanded(flex: 3, child: StorageColumnLabel('MODIFIED')),
-                const SizedBox(width: 132),
+                const SizedBox(width: 168),
               ],
             ),
           ),
@@ -1554,6 +1657,11 @@ class _StorageHomePageState extends State<StorageHomePage> {
                   onProxy: file.isFolder || _working
                       ? null
                       : () => _serveFile(file),
+                  playlistSelected: _playlistSelection.contains(file.id),
+                  onPlaylistSelectionChanged:
+                      file.isFolder || _working || !_isMp4(file)
+                      ? null
+                      : () => _togglePlaylistSelection(file),
                 );
               },
             ),

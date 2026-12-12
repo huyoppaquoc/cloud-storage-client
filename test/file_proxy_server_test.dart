@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:cloud_storage_client/services/file_proxy_server.dart';
@@ -126,5 +127,79 @@ void main() {
       [11, 12],
     );
     expect(fullReads, 1);
+  });
+
+  test('serves an M3U8 playlist alongside the ranged media file', () async {
+    final bytes = [10, 11, 12, 13];
+    final proxy = await FileProxyServer.start(
+      fileName: 'movie clip.mp4',
+      playlistName: 'movie clip.m3u8',
+      size: bytes.length,
+      contentType: 'video/mp4',
+      read: ({int? start, int? end}) async =>
+          bytes.sublist(start ?? 0, (end ?? bytes.length - 1) + 1),
+      playlistEntries: [
+        ProxyPlaylistEntry(
+          fileName: 'movie clip.mp4',
+          size: bytes.length,
+          contentType: 'video/mp4',
+          read: ({int? start, int? end}) async =>
+              bytes.sublist(start ?? 0, (end ?? bytes.length - 1) + 1),
+        ),
+        ProxyPlaylistEntry(
+          fileName: 'second.mp4',
+          size: 2,
+          contentType: 'video/mp4',
+          read: ({int? start, int? end}) async =>
+              [20, 21].sublist(start ?? 0, (end ?? 1) + 1),
+        ),
+      ],
+    );
+    final client = HttpClient();
+    addTearDown(client.close);
+    addTearDown(proxy.close);
+
+    final playlistUri = Uri.parse(
+      proxy.playlistUri!.toString().replaceFirst('0.0.0.0', '127.0.0.1'),
+    );
+    final playlistResponse = await client
+        .getUrl(playlistUri)
+        .then((request) => request.close());
+    expect(playlistResponse.statusCode, HttpStatus.ok);
+    expect(
+      playlistResponse.headers.value(HttpHeaders.contentTypeHeader),
+      'application/vnd.apple.mpegurl; charset=utf-8',
+    );
+    expect(
+      await playlistResponse.transform(utf8.decoder).join(),
+      '#EXTM3U\r\n'
+      '#EXTINF:-1,movie clip.mp4\r\nmedia/0/movie%20clip.mp4\r\n'
+      '#EXTINF:-1,second.mp4\r\nmedia/1/second.mp4\r\n',
+    );
+
+    final mediaUri = Uri.parse(
+      proxy.uri.toString().replaceFirst('0.0.0.0', '127.0.0.1'),
+    );
+    final request = await client.getUrl(mediaUri);
+    request.headers.set(HttpHeaders.rangeHeader, 'bytes=1-2');
+    final response = await request.close();
+    expect(response.statusCode, HttpStatus.partialContent);
+    expect(
+      await response.fold<List<int>>([], (list, chunk) => list..addAll(chunk)),
+      [11, 12],
+    );
+
+    final secondMediaUri = playlistUri.replace(path: '/media/1/second.mp4');
+    final secondMediaResponse = await client
+        .getUrl(secondMediaUri)
+        .then((request) => request.close());
+    expect(secondMediaResponse.statusCode, HttpStatus.ok);
+    expect(
+      await secondMediaResponse.fold<List<int>>(
+        [],
+        (list, chunk) => list..addAll(chunk),
+      ),
+      [20, 21],
+    );
   });
 }

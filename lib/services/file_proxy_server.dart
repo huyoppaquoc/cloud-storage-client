@@ -1,20 +1,33 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 typedef ProxyFileReader = Future<List<int>> Function({int? start, int? end});
 
+class ProxyPlaylistEntry {
+  const ProxyPlaylistEntry({
+    required this.fileName,
+    required this.size,
+    required this.contentType,
+    required this.read,
+  });
+
+  final String fileName;
+  final int? size;
+  final String contentType;
+  final ProxyFileReader read;
+}
+
 class FileProxyServer {
   FileProxyServer._({
     required HttpServer server,
-    required String fileName,
-    required int? size,
-    required String contentType,
-    required ProxyFileReader read,
+    required _ProxyMediaFile primaryFile,
+    required String? playlistName,
+    required List<_ProxyMediaFile> playlistFiles,
   }) : _server = server,
-       _fileName = fileName,
-       _size = size,
-       _contentType = contentType,
-       _reader = read {
+       _primaryFile = primaryFile,
+       _playlistName = playlistName,
+       _playlistFiles = playlistFiles {
     _subscription = _server.listen(_handleRequest);
   }
 
@@ -23,35 +36,74 @@ class FileProxyServer {
     required int? size,
     required String contentType,
     required ProxyFileReader read,
+    String? playlistName,
+    List<ProxyPlaylistEntry>? playlistEntries,
   }) async {
     if (size != null && size < 0) {
       throw FormatException('Invalid size for "$fileName".');
     }
-    final server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
-    return FileProxyServer._(
-      server: server,
+    final primaryFile = _ProxyMediaFile(
       fileName: fileName,
       size: size,
       contentType: contentType,
       read: read,
     );
+    final entries =
+        playlistEntries ??
+        [
+          ProxyPlaylistEntry(
+            fileName: fileName,
+            size: size,
+            contentType: contentType,
+            read: read,
+          ),
+        ];
+    final playlistFiles = <_ProxyMediaFile>[];
+    for (final entry in entries) {
+      if (entry.size != null && entry.size! < 0) {
+        throw FormatException('Invalid size for "${entry.fileName}".');
+      }
+      playlistFiles.add(
+        _ProxyMediaFile(
+          fileName: entry.fileName,
+          size: entry.size,
+          contentType: entry.contentType,
+          read: entry.read,
+        ),
+      );
+    }
+    final server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+    return FileProxyServer._(
+      server: server,
+      primaryFile: primaryFile,
+      playlistName: playlistName,
+      playlistFiles: playlistFiles,
+    );
   }
 
   final HttpServer _server;
-  final String _fileName;
-  final int? _size;
-  final String _contentType;
-  final ProxyFileReader _reader;
+  final _ProxyMediaFile _primaryFile;
+  final String? _playlistName;
+  final List<_ProxyMediaFile> _playlistFiles;
   late final StreamSubscription<HttpRequest> _subscription;
-  List<int>? _unknownSizeBytes;
-  Future<List<int>>? _unknownSizeDownload;
 
   Uri get uri => Uri(
     scheme: 'http',
     host: '0.0.0.0',
     port: _server.port,
-    pathSegments: [_fileName],
+    pathSegments: [_primaryFile.fileName],
   );
+
+  Uri? get playlistUri {
+    final playlistName = _playlistName;
+    if (playlistName == null) return null;
+    return Uri(
+      scheme: 'http',
+      host: '0.0.0.0',
+      port: _server.port,
+      pathSegments: [playlistName],
+    );
+  }
 
   Future<void> close() async {
     await _subscription.cancel();
@@ -60,8 +112,27 @@ class FileProxyServer {
 
   Future<void> _handleRequest(HttpRequest request) async {
     final response = request.response;
-    if (request.uri.pathSegments.length != 1 ||
-        request.uri.pathSegments.single != _fileName) {
+    final pathSegments = request.uri.pathSegments;
+    final isPlaylist =
+        _playlistName != null &&
+        pathSegments.length == 1 &&
+        pathSegments.single == _playlistName;
+    final mediaIndex = pathSegments.length == 3 && pathSegments[0] == 'media'
+        ? int.tryParse(pathSegments[1])
+        : null;
+    final _ProxyMediaFile? mediaFile;
+    if (pathSegments.length == 1 &&
+        pathSegments.single == _primaryFile.fileName) {
+      mediaFile = _primaryFile;
+    } else if (mediaIndex != null &&
+        mediaIndex >= 0 &&
+        mediaIndex < _playlistFiles.length &&
+        pathSegments[2] == _playlistFiles[mediaIndex].fileName) {
+      mediaFile = _playlistFiles[mediaIndex];
+    } else {
+      mediaFile = null;
+    }
+    if (!isPlaylist && mediaFile == null) {
       response.statusCode = HttpStatus.notFound;
       await response.close();
       return;
@@ -72,12 +143,43 @@ class FileProxyServer {
       await response.close();
       return;
     }
+    if (isPlaylist) {
+      final playlist = StringBuffer('#EXTM3U\r\n');
+      for (var index = 0; index < _playlistFiles.length; index++) {
+        final entry = _playlistFiles[index];
+        final mediaPath = Uri(
+          pathSegments: ['media', '$index', entry.fileName],
+        ).path;
+        playlist
+          ..write('#EXTINF:-1,${_playlistTitle(entry.fileName)}\r\n')
+          ..write('$mediaPath\r\n');
+      }
+      final bytes = utf8.encode(playlist.toString());
+      response.headers
+        ..set(
+          HttpHeaders.contentTypeHeader,
+          'application/vnd.apple.mpegurl; charset=utf-8',
+        )
+        ..set(HttpHeaders.contentLengthHeader, bytes.length.toString());
+      response.statusCode = HttpStatus.ok;
+      if (request.method == 'GET') response.add(bytes);
+      await response.close();
+      return;
+    }
 
-    var size = _size;
+    await _serveMediaFile(request, mediaFile!);
+  }
+
+  Future<void> _serveMediaFile(
+    HttpRequest request,
+    _ProxyMediaFile mediaFile,
+  ) async {
+    final response = request.response;
+    var size = mediaFile.size;
     List<int>? unknownSizeBytes;
     if (size == null) {
       try {
-        unknownSizeBytes = await _loadUnknownSizeFile();
+        unknownSizeBytes = await mediaFile.loadUnknownSizeFile();
         size = unknownSizeBytes.length;
       } catch (_) {
         await _writeBadGateway(response);
@@ -115,8 +217,8 @@ class FileProxyServer {
               : unknownSizeBytes;
         } else {
           bytes = isPartial
-              ? await _reader(start: start, end: end)
-              : await _reader();
+              ? await mediaFile.read(start: start, end: end)
+              : await mediaFile.read();
         }
         if (bytes.length != contentLength) {
           throw StateError(
@@ -132,10 +234,10 @@ class FileProxyServer {
 
     response.headers
       ..set(HttpHeaders.acceptRangesHeader, 'bytes')
-      ..set(HttpHeaders.contentTypeHeader, _contentType)
+      ..set(HttpHeaders.contentTypeHeader, mediaFile.contentType)
       ..set(
         'content-disposition',
-        "inline; filename*=UTF-8''${Uri.encodeComponent(_fileName)}",
+        "inline; filename*=UTF-8''${Uri.encodeComponent(mediaFile.fileName)}",
       )
       ..set(HttpHeaders.contentLengthHeader, contentLength.toString());
     if (isPartial) {
@@ -149,23 +251,15 @@ class FileProxyServer {
     await response.close();
   }
 
+  String _playlistTitle(String fileName) =>
+      fileName.replaceAll(RegExp(r'[\r\n]'), ' ');
+
   Future<void> _writeBadGateway(HttpResponse response) async {
     response
       ..statusCode = HttpStatus.badGateway
       ..headers.contentType = ContentType.text
       ..write('The storage provider could not serve this file.');
     await response.close();
-  }
-
-  Future<List<int>> _loadUnknownSizeFile() {
-    final cached = _unknownSizeBytes;
-    if (cached != null) return Future.value(cached);
-    return _unknownSizeDownload ??= _reader()
-        .then((bytes) {
-          _unknownSizeBytes = bytes;
-          return bytes;
-        })
-        .whenComplete(() => _unknownSizeDownload = null);
   }
 
   _ParsedRange _parseRange(String header, int size) {
@@ -214,4 +308,31 @@ class _ParsedRange {
 
   final _ByteRange? range;
   final bool unsatisfiable;
+}
+
+class _ProxyMediaFile {
+  _ProxyMediaFile({
+    required this.fileName,
+    required this.size,
+    required this.contentType,
+    required this.read,
+  });
+
+  final String fileName;
+  final int? size;
+  final String contentType;
+  final ProxyFileReader read;
+  List<int>? _unknownSizeBytes;
+  Future<List<int>>? _unknownSizeDownload;
+
+  Future<List<int>> loadUnknownSizeFile() {
+    final cached = _unknownSizeBytes;
+    if (cached != null) return Future.value(cached);
+    return _unknownSizeDownload ??= read()
+        .then((bytes) {
+          _unknownSizeBytes = bytes;
+          return bytes;
+        })
+        .whenComplete(() => _unknownSizeDownload = null);
+  }
 }

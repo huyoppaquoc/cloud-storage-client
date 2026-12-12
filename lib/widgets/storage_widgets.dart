@@ -121,6 +121,8 @@ class StorageFileRow extends StatelessWidget {
     required this.onOpen,
     required this.onDownload,
     required this.onProxy,
+    required this.playlistSelected,
+    required this.onPlaylistSelectionChanged,
     super.key,
   });
 
@@ -128,6 +130,8 @@ class StorageFileRow extends StatelessWidget {
   final VoidCallback? onOpen;
   final VoidCallback? onDownload;
   final VoidCallback? onProxy;
+  final bool playlistSelected;
+  final VoidCallback? onPlaylistSelectionChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -192,7 +196,7 @@ class StorageFileRow extends StatelessWidget {
                 ),
               ),
               SizedBox(
-                width: 132,
+                width: 168,
                 child: Align(
                   alignment: Alignment.centerRight,
                   child: file.isFolder
@@ -204,6 +208,20 @@ class StorageFileRow extends StatelessWidget {
                       : Row(
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
+                            if (onPlaylistSelectionChanged != null)
+                              IconButton(
+                                tooltip: playlistSelected
+                                    ? 'Remove ${file.name} from playlist'
+                                    : 'Select ${file.name} for playlist',
+                                onPressed: onPlaylistSelectionChanged,
+                                visualDensity: VisualDensity.compact,
+                                icon: Icon(
+                                  playlistSelected
+                                      ? Icons.playlist_add_check_outlined
+                                      : Icons.playlist_add_outlined,
+                                  size: 19,
+                                ),
+                              ),
                             IconButton(
                               tooltip: 'Serve ${file.name} over HTTP',
                               onPressed: onProxy,

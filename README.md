@@ -102,6 +102,11 @@ from another device, replace `0.0.0.0` with this computer's network address.
 Stop serving in the dialog or serve another file to replace the current proxy.
 The proxy stops when the app closes.
 
+Select one or more MP4 files using the playlist icon beside each file, then
+choose **Create playlist** to serve an extended M3U8 playlist that points to
+each proxied MP4. This does not transcode or segment the videos into HLS; use a
+player that supports MP4 entries in M3U playlists.
+
 If a file's size is unknown, the app asks before starting. Agreeing means the
 proxy downloads the entire file into memory on its first request and keeps it
 cached until the proxy stops, so byte-range requests can be served correctly.
