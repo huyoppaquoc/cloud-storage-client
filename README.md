@@ -102,6 +102,10 @@ from another device, replace `0.0.0.0` with this computer's network address.
 Stop serving in the dialog or serve another file to replace the current proxy.
 The proxy stops when the app closes.
 
+If a file's size is unknown, the app asks before starting. Agreeing means the
+proxy downloads the entire file into memory on its first request and keeps it
+cached until the proxy stops, so byte-range requests can be served correctly.
+
 The endpoint has no authentication. Anyone who can reach the computer and port
 can access the file while it is being served, so only use it on a trusted
 network.

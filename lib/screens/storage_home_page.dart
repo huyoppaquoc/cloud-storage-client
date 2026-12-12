@@ -618,6 +618,33 @@ class _StorageHomePageState extends State<StorageHomePage> {
 
   Future<void> _serveFile(CloudFile file) async {
     if (_working) return;
+    if (file.size == null) {
+      final downloadName = file.downloadName;
+      final shouldContinue = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('File size is unknown'),
+          content: Text(
+            'To support byte-range requests, the proxy must download the '
+            'entire "$downloadName" file into memory on its first request '
+            'and keep it cached '
+            'until the proxy stops. Continue?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || shouldContinue != true || _working) return;
+    }
+
     final provider = _provider;
     final config = _config;
     final s3Service = provider == CloudProvider.s3

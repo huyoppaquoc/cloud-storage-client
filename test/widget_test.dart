@@ -108,11 +108,13 @@ class _MemoryConfigStore extends SecureConfigStore {
 }
 
 class _MemoryGoogleDriveService extends GoogleDriveService {
-  _MemoryGoogleDriveService(super.store);
+  _MemoryGoogleDriveService(super.store, {this.files = const []});
+
+  final List<CloudFile> files;
 
   @override
   Future<List<CloudFile>> list(String folderId, {String? resourceKey}) async =>
-      const [];
+      files;
 
   @override
   void close() {}
@@ -147,12 +149,13 @@ S3Profile _s3Profile(String id, String name) => S3Profile(
 Future<void> _pumpHome(
   WidgetTester tester, {
   required _MemoryConfigStore store,
+  GoogleDriveService? drive,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
       home: StorageHomePage(
         store: store,
-        drive: _MemoryGoogleDriveService(store),
+        drive: drive ?? _MemoryGoogleDriveService(store),
         s3ServiceBuilder: _MemoryS3Service.new,
       ),
     ),
@@ -361,6 +364,37 @@ void main() {
 
     expect(find.text('Read-only access'), findsOneWidget);
     expect(find.text('Upload file'), findsNothing);
+  });
+
+  testWidgets('asks before proxying a file with unknown size', (tester) async {
+    final store = _MemoryConfigStore(
+      accounts: [_account('reader@example.com', 'Reader')],
+    );
+    await _pumpHome(
+      tester,
+      store: store,
+      drive: _MemoryGoogleDriveService(
+        store,
+        files: const [
+          CloudFile(id: 'unknown-file', name: 'Unknown size', isFolder: false),
+        ],
+      ),
+    );
+
+    await tester.tap(find.text('Google Drive'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Serve Unknown size over HTTP'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('File size is unknown'), findsOneWidget);
+    expect(
+      find.textContaining('entire "Unknown size" file into memory'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('File proxy is running'), findsNothing);
   });
 
   testWidgets('shows provider setup and switches storage providers', (
