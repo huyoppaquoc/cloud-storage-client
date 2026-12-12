@@ -7,6 +7,8 @@ import 'package:cloud_storage_client/services/secure_config_store.dart';
 import 'package:cloud_storage_client/services/s3_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 class _MemoryConfigStore extends SecureConfigStore {
   _MemoryConfigStore({
@@ -76,6 +78,10 @@ class _MemoryConfigStore extends SecureConfigStore {
   Future<bool> hasGoogleSession() async => activeGoogleAccountSync != null;
 
   @override
+  Future<GoogleSession?> readGoogleSession([String? accountId]) async =>
+      activeGoogleAccountSync;
+
+  @override
   Future<List<GoogleSession>> readGoogleAccounts() async => accounts;
 
   @override
@@ -108,13 +114,20 @@ class _MemoryConfigStore extends SecureConfigStore {
 }
 
 class _MemoryGoogleDriveService extends GoogleDriveService {
-  _MemoryGoogleDriveService(super.store, {this.files = const []});
+  _MemoryGoogleDriveService(
+    super.store, {
+    this.files = const [],
+    this.listError,
+  });
 
   final List<CloudFile> files;
+  final Object? listError;
 
   @override
-  Future<List<CloudFile>> list(String folderId, {String? resourceKey}) async =>
-      files;
+  Future<List<CloudFile>> list(String folderId, {String? resourceKey}) async {
+    if (listError != null) throw listError!;
+    return files;
+  }
 
   @override
   void close() {}
@@ -341,6 +354,38 @@ void main() {
     drive.close();
   });
 
+  test('expired Google refresh tokens require reauthentication', () async {
+    final store = _MemoryConfigStore(
+      accounts: [
+        GoogleSession(
+          accountId: 'reader@example.com',
+          email: 'reader@example.com',
+          displayName: 'Reader',
+          accessToken: 'expired-token',
+          refreshToken: 'revoked-refresh-token',
+          expiresAt: DateTime.utc(2000),
+        ),
+      ],
+    );
+    final drive = GoogleDriveService(
+      store,
+      client: MockClient((request) async {
+        expect(request.url.path, '/token');
+        return http.Response(
+          '{"error":"invalid_grant",'
+          '"error_description":"Token has been expired or revoked."}',
+          400,
+        );
+      }),
+    );
+    addTearDown(drive.close);
+
+    await expectLater(
+      drive.list('root'),
+      throwsA(isA<GoogleReauthenticationRequired>()),
+    );
+  });
+
   testWidgets('service accounts have read-only Google Drive access', (
     tester,
   ) async {
@@ -430,6 +475,31 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('offers Google reauthentication after a revoked token', (
+    tester,
+  ) async {
+    final store = _MemoryConfigStore(
+      accounts: [_account('reader@example.com', 'Reader')],
+    );
+    await _pumpHome(
+      tester,
+      store: store,
+      drive: _MemoryGoogleDriveService(
+        store,
+        listError: const GoogleReauthenticationRequired(),
+      ),
+    );
+
+    await tester.tap(find.text('Google Drive'));
+    await tester.pumpAndSettle();
+
+    expect(find.text(GoogleReauthenticationRequired.message), findsOneWidget);
+    await tester.tap(find.text('Reconnect Google'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Google Drive settings'), findsOneWidget);
   });
 
   testWidgets('shows provider setup instructions in Help & setup', (

@@ -1286,25 +1286,39 @@ class _StorageHomePageState extends State<StorageHomePage> {
         color: color,
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(
-            isError ? Icons.error_outline : Icons.info_outline,
-            size: 18,
-            color: foreground,
+          Row(
+            children: [
+              Icon(
+                isError ? Icons.error_outline : Icons.info_outline,
+                size: 18,
+                color: foreground,
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  message,
+                  style: TextStyle(color: foreground, fontSize: 13),
+                ),
+              ),
+              if (isError)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() => _error = null),
+                  icon: Icon(Icons.close, size: 17, color: foreground),
+                ),
+            ],
           ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Text(
-              message,
-              style: TextStyle(color: foreground, fontSize: 13),
-            ),
-          ),
-          if (isError)
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              onPressed: () => setState(() => _error = null),
-              icon: Icon(Icons.close, size: 17, color: foreground),
+          if (isError && message == GoogleReauthenticationRequired.message)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: _working ? null : _connectGoogleDrive,
+                icon: const Icon(Icons.login, size: 18),
+                label: const Text('Reconnect Google'),
+              ),
             ),
         ],
       ),

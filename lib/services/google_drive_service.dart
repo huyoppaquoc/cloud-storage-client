@@ -10,8 +10,20 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/cloud_file.dart';
 import 'secure_config_store.dart';
 
+class GoogleReauthenticationRequired implements Exception {
+  const GoogleReauthenticationRequired();
+
+  static const message =
+      'Your Google authorization has expired or been revoked. '
+      'Reconnect Google Drive to continue.';
+
+  @override
+  String toString() => message;
+}
+
 class GoogleDriveService {
-  GoogleDriveService(this._store) : _client = http.Client();
+  GoogleDriveService(this._store, {http.Client? client})
+    : _client = client ?? http.Client();
 
   static const _driveScope = 'https://www.googleapis.com/auth/drive';
   static const _driveReadOnlyScope =
@@ -435,8 +447,16 @@ class GoogleDriveService {
   Map<String, dynamic> _decodeTokenResponse(http.Response response) {
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      final error = decoded['error']?.toString();
       final description =
-          decoded['error_description'] ?? decoded['error'] ?? 'Unknown error';
+          decoded['error_description']?.toString() ?? error ?? 'Unknown error';
+      if (response.statusCode == HttpStatus.badRequest &&
+          error == 'invalid_grant' &&
+          description.toLowerCase().contains(
+            'token has been expired or revoked',
+          )) {
+        throw const GoogleReauthenticationRequired();
+      }
       throw Exception(
         'Google OAuth failed (${response.statusCode}): $description',
       );
