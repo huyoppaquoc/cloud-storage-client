@@ -5,7 +5,7 @@ import 'package:cloud_storage_client/models/cloud_file.dart';
 import 'package:cloud_storage_client/services/google_drive_service.dart';
 import 'package:cloud_storage_client/services/secure_config_store.dart';
 import 'package:cloud_storage_client/services/s3_service.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';

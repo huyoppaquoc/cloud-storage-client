@@ -41,6 +41,7 @@ dependencies:
   xml: ^7.0.1
   googleapis_auth: ^2.4.0
 
+  material_ui: any
 dev_dependencies:
   flutter_test:
     sdk: flutter
