@@ -785,7 +785,7 @@ class _StorageHomePageState extends State<StorageHomePage> {
             const Text(
               'Anyone who can reach this computer and port can access this file '
               'while the proxy is running. For another device, replace '
-              '0.0.0.0 with this computer’s network address.',
+              '127.0.0.1 with this computer’s network address.',
             ),
           ],
         ),

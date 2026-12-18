@@ -97,10 +97,10 @@ resource key.
 
 Choose **Serve over HTTP** beside a file to start a temporary local proxy. It
 binds to `0.0.0.0` on an available port and supports HTTP byte-range requests
-for media players and other clients. Copy the displayed URL; when connecting
-from another device, replace `0.0.0.0` with this computer's network address.
-Stop serving in the dialog or serve another file to replace the current proxy.
-The proxy stops when the app closes.
+for media players and other clients. Copy the displayed `127.0.0.1` URL for
+playback on this computer. For another device, replace `127.0.0.1` with this
+computer's network address. Stop serving in the dialog or serve another file to
+replace the current proxy. The proxy stops when the app closes.
 
 Select one or more MP4 files using the playlist icon beside each file, then
 choose **Create playlist** to serve an extended M3U8 playlist that points to

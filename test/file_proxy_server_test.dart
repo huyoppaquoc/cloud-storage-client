@@ -17,7 +17,7 @@ void main() {
         return bytes.sublist(start ?? 0, (end ?? bytes.length - 1) + 1);
       },
     );
-    expect(proxy.uri.host, '0.0.0.0');
+    expect(proxy.uri.host, '127.0.0.1');
     final client = HttpClient();
     addTearDown(client.close);
     addTearDown(proxy.close);
@@ -159,9 +159,8 @@ void main() {
     addTearDown(client.close);
     addTearDown(proxy.close);
 
-    final playlistUri = Uri.parse(
-      proxy.playlistUri!.toString().replaceFirst('0.0.0.0', '127.0.0.1'),
-    );
+    final playlistUri = proxy.playlistUri!;
+    expect(playlistUri.host, '127.0.0.1');
     final playlistResponse = await client
         .getUrl(playlistUri)
         .then((request) => request.close());
@@ -170,16 +169,18 @@ void main() {
       playlistResponse.headers.value(HttpHeaders.contentTypeHeader),
       'application/vnd.apple.mpegurl; charset=utf-8',
     );
+    final playlistText = await playlistResponse.transform(utf8.decoder).join();
     expect(
-      await playlistResponse.transform(utf8.decoder).join(),
+      playlistText,
       '#EXTM3U\r\n'
       '#EXTINF:-1,movie clip.mp4\r\nmedia/0/movie%20clip.mp4\r\n'
       '#EXTINF:-1,second.mp4\r\nmedia/1/second.mp4\r\n',
     );
 
-    final mediaUri = Uri.parse(
-      proxy.uri.toString().replaceFirst('0.0.0.0', '127.0.0.1'),
-    );
+    final mediaPath = playlistText
+        .split('\r\n')
+        .firstWhere((line) => line.startsWith('media/'));
+    final mediaUri = playlistUri.resolve(mediaPath);
     final request = await client.getUrl(mediaUri);
     request.headers.set(HttpHeaders.rangeHeader, 'bytes=1-2');
     final response = await request.close();
@@ -189,7 +190,10 @@ void main() {
       [11, 12],
     );
 
-    final secondMediaUri = playlistUri.replace(path: '/media/1/second.mp4');
+    final secondMediaPath = playlistText
+        .split('\r\n')
+        .firstWhere((line) => line == 'media/1/second.mp4');
+    final secondMediaUri = playlistUri.resolve(secondMediaPath);
     final secondMediaResponse = await client
         .getUrl(secondMediaUri)
         .then((request) => request.close());

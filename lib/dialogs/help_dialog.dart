@@ -137,10 +137,10 @@ class HelpDialog extends StatelessWidget {
                     _HelpStep(
                       number: '2',
                       text:
-                          'Copy the displayed URL and open it in another app or '
-                          'device. The proxy listens on 0.0.0.0 and an available '
-                          'port; on another device, replace 0.0.0.0 with this '
-                          'computer\'s network address.',
+                          'Copy the displayed URL and open it in VLC or another '
+                          'media player on this computer. On another device, '
+                          'replace 127.0.0.1 in the URL with this computer\'s '
+                          'network address.',
                     ),
                     _HelpStep(
                       number: '3',

@@ -89,7 +89,7 @@ class FileProxyServer {
 
   Uri get uri => Uri(
     scheme: 'http',
-    host: '0.0.0.0',
+    host: '127.0.0.1',
     port: _server.port,
     pathSegments: [_primaryFile.fileName],
   );
@@ -99,7 +99,7 @@ class FileProxyServer {
     if (playlistName == null) return null;
     return Uri(
       scheme: 'http',
-      host: '0.0.0.0',
+      host: '127.0.0.1',
       port: _server.port,
       pathSegments: [playlistName],
     );
