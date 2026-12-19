@@ -11,7 +11,7 @@ void main() {
     final proxy = await FileProxyServer.start(
       fileName: 'clip.mp4',
       size: bytes.length,
-      contentType: 'video/mp4',
+      contentType: 'application/octet-stream',
       read: ({int? start, int? end}) async {
         if (start != null) rangeReads++;
         return bytes.sublist(start ?? 0, (end ?? bytes.length - 1) + 1);
@@ -28,6 +28,14 @@ void main() {
         )
         .then((request) => request.close());
     expect(fullResponse.statusCode, HttpStatus.ok);
+    expect(
+      fullResponse.headers.value(HttpHeaders.contentTypeHeader),
+      'video/mp4',
+    );
+    expect(
+      fullResponse.headers.value('content-disposition'),
+      startsWith('inline;'),
+    );
     expect(
       await fullResponse.fold<List<int>>(
         [],

@@ -234,7 +234,12 @@ class FileProxyServer {
 
     response.headers
       ..set(HttpHeaders.acceptRangesHeader, 'bytes')
-      ..set(HttpHeaders.contentTypeHeader, mediaFile.contentType)
+      ..set(
+        HttpHeaders.contentTypeHeader,
+        mediaFile.fileName.toLowerCase().endsWith('.mp4')
+            ? 'video/mp4'
+            : mediaFile.contentType,
+      )
       ..set(
         'content-disposition',
         "inline; filename*=UTF-8''${Uri.encodeComponent(mediaFile.fileName)}",
