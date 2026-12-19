@@ -8,6 +8,9 @@ import '../models/cloud_file.dart';
 import 'secure_config_store.dart';
 
 class S3Service {
+  static final _http1Client = AWSHttpClient()
+    ..supportedProtocols = SupportedProtocols.http1;
+
   S3Service(AppConfig config) : this._(config, _endpointFor(config));
 
   S3Service._(this.config, this._endpoint)
@@ -134,11 +137,16 @@ class S3Service {
   Future<void> upload(File file, String prefix) async {
     final key = '$prefix${file.uri.pathSegments.last}';
     final uri = _requestUri(key);
+    final contentLength = await file.length();
     final request = AWSStreamedHttpRequest.put(
       uri,
       body: file.openRead(),
-      contentLength: await file.length(),
-      headers: {'host': _host, 'content-type': 'application/octet-stream'},
+      contentLength: contentLength,
+      headers: {
+        'host': _host,
+        'content-type': 'application/octet-stream',
+        'content-length': contentLength.toString(),
+      },
     );
     await _send(request);
   }
@@ -149,7 +157,9 @@ class S3Service {
       credentialScope: _scope,
       serviceConfiguration: S3ServiceConfiguration(),
     );
-    final response = await signed.send().response;
+    final response = await signed
+        .send(client: config.endpoint.trim().isEmpty ? null : _http1Client)
+        .response;
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final body = await response.decodeBody();
       throw Exception(_s3Error(response.statusCode, body));
@@ -187,10 +197,22 @@ class S3Service {
     } else {
       pathSegments.addAll(key.split('/'));
     }
-    return _endpoint.replace(
-      pathSegments: pathSegments,
-      queryParameters: query,
+    final path = '/${pathSegments.map(_encodePathSegment).join('/')}';
+    final queryString = query == null || query.isEmpty
+        ? ''
+        : '?${Uri(queryParameters: query).query}';
+    return Uri.parse(
+      '${_endpoint.scheme}://${_endpoint.authority}$path$queryString',
     );
+  }
+
+  String _encodePathSegment(String segment) {
+    return Uri.encodeComponent(segment)
+        .replaceAll('!', '%21')
+        .replaceAll("'", '%27')
+        .replaceAll('(', '%28')
+        .replaceAll(')', '%29')
+        .replaceAll('*', '%2A');
   }
 
   String _s3Error(int statusCode, String body) {

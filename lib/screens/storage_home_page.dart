@@ -49,6 +49,8 @@ class _StorageHomePageState extends State<StorageHomePage> {
   FileProxyServer? _fileProxyServer;
   int _loadGeneration = 0;
   String? _error;
+  String? _copyableError;
+  String? _errorDetailsToCopy;
   String? _notice;
   String _filter = '';
 
@@ -538,6 +540,8 @@ class _StorageHomePageState extends State<StorageHomePage> {
       return;
     }
     final file = File(path);
+    _copyableError = null;
+    _errorDetailsToCopy = null;
     setState(() {
       _working = true;
       _error = null;
@@ -563,9 +567,12 @@ class _StorageHomePageState extends State<StorageHomePage> {
           () => _notice = '${selectedFile.name} uploaded to $destination.',
         );
       }
-    } catch (error) {
+    } catch (error, stackTrace) {
       if (!mounted) return;
-      setState(() => _error = _friendlyError(error));
+      final message = _friendlyError(error);
+      _copyableError = message;
+      _errorDetailsToCopy = '$error\n$stackTrace';
+      setState(() => _error = message);
     } finally {
       if (mounted) setState(() => _working = false);
     }
@@ -1486,6 +1493,21 @@ class _StorageHomePageState extends State<StorageHomePage> {
                   style: TextStyle(color: foreground, fontSize: 13),
                 ),
               ),
+              if (isError && message == _copyableError)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Copy error details',
+                  onPressed: () async {
+                    final details = _errorDetailsToCopy;
+                    if (details == null) return;
+                    await Clipboard.setData(ClipboardData(text: details));
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Error details copied.')),
+                    );
+                  },
+                  icon: Icon(Icons.copy, size: 17, color: foreground),
+                ),
               if (isError)
                 IconButton(
                   visualDensity: VisualDensity.compact,
